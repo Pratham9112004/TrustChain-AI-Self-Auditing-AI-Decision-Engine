@@ -1,0 +1,552 @@
+"""AuditTrace: the acceptance example, graph views, and one test per integrity invariant."""
+
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from core.contracts import AuditTrace, BlockerCode, Decision, Edge, EdgeRelation
+from tests.contracts.builders import build, evidence, expect_invalid, seal
+
+# ---------------------------------------------------------------------- acceptance
+
+
+def test_hand_written_example_validates(example_trace):
+    t = example_trace
+    assert t.case_id == "APP-2026-0042"
+    assert t.proposal.proposed_decision is Decision.APPROVE
+    assert t.verdict.decision is Decision.ESCALATE_TO_HUMAN
+    assert not t.verdict.agrees_with_proposal
+    assert t.unresolved_refs == ("ev_employer_letter",)
+
+
+def test_minimal_approve_trace_validates(minimal):
+    t = build(minimal)
+    assert t.verdict.decision is Decision.APPROVE
+    assert t.compute_blockers() == ()
+
+
+def test_example_blockers_are_exactly_the_recomputed_ones(example_trace):
+    computed = {b.key for b in example_trace.compute_blockers()}
+    assert computed == {
+        ("policy_escalate", "pr_employment_status"),
+        ("unresolved_conflict", "cf_income"),
+        ("blocking_missing_info", "mi_employment_status"),
+        ("unresolved_reference", "ev_employer_letter"),
+        ("low_confidence", None),
+    }
+
+
+# ---------------------------------------------------------------------- graph views
+
+
+def test_every_auditor_edge_resolves_and_only_agent_edges_dangle(example_trace):
+    nodes = example_trace.nodes()
+    dangling = [e for e in example_trace.references() if e.target not in nodes]
+    assert {e.target for e in dangling} == {"ev_employer_letter"}
+    assert {e.source for e in dangling} == {"prop_underwriter_0042", "clm_employment"}
+
+
+def test_references_cover_each_relation_kind(example_trace):
+    edges = set(example_trace.references())
+    assert Edge("ev_paystub_salary", "src_paystub_2026_10", EdgeRelation.EXCERPT_OF) in edges
+    assert Edge("cv_income", "obs_salary", EdgeRelation.COMPARED_WITH) in edges
+    assert Edge("tc_bureau_pull", "src_bureau_2026_11", EdgeRelation.PRODUCED) in edges
+    assert Edge("vd_app_2026_0042", "cf_income", EdgeRelation.BLOCKED_BY) in edges
+    assert Edge("vd_app_2026_0042", "prop_underwriter_0042", EdgeRelation.JUDGES) in edges
+    assert Edge("pred_default_12m", "obs_dti", EdgeRelation.USES) in edges
+    assert (
+        Edge("mi_employment_status", "rule_loan.employment_status", EdgeRelation.REQUIRED_BY)
+        in edges
+    )
+    assert Edge("vd_app_2026_0042", "cf_income", EdgeRelation.WEIGHED) in edges
+    assert Edge("prop_underwriter_0042", "rule_loan.max_dti", EdgeRelation.CITES) in edges
+    # unresolved references and LOW_CONFIDENCE never become BLOCKED_BY edges
+    blocked = {e.target for e in edges if e.relation is EdgeRelation.BLOCKED_BY}
+    assert "ev_employer_letter" not in blocked
+
+
+def test_conflict_resolution_is_an_edge(minimal):
+    _add_income_conflict(minimal, resolved=True)
+    edges = set(build(minimal).references())
+    assert Edge("cf_x", "obs_x", EdgeRelation.RESOLVED_TO) in edges
+
+
+def test_nodes_include_both_parties(example_trace):
+    nodes = example_trace.nodes()
+    for nid in (
+        "prop_underwriter_0042",
+        "clm_income",
+        "tc_bureau_pull",
+        "obs_dti",
+        "vd_app_2026_0042",
+    ):
+        assert nid in nodes
+    assert len(nodes) == 38
+
+
+def test_usable_claims_are_observations_plus_supported_agent_claims(example_trace):
+    usable = example_trace.usable_claim_ids()
+    assert {"clm_income", "clm_monthly_debt", "obs_salary"} <= usable
+    assert "clm_employment" not in usable
+
+
+def test_verification_lookup(example_trace):
+    assert example_trace.verification_of("clm_employment").status.value == "ungrounded"
+    assert example_trace.verification_of("clm_nope") is None
+
+
+def test_replay_view_excludes_only_run_metadata(minimal):
+    a = build(copy.deepcopy(minimal))
+    minimal["run"] = {
+        "run_id": "run_other",
+        "started_at": "2026-12-01T00:00:00Z",
+        "finished_at": "2026-12-01T00:00:01Z",
+    }
+    b = build(minimal)
+    assert a != b
+    assert a.replay_view() == b.replay_view()
+    assert "run" not in a.replay_view()
+
+
+def test_trace_is_immutable(minimal):
+    t = build(minimal)
+    with pytest.raises(ValidationError):
+        t.trace_id = "trc_other"
+
+
+# ---------------------------------------------------------------------- binding to inputs
+
+
+def test_proposal_tampering_breaks_the_hash(minimal):
+    t = seal(minimal)
+    t["proposal"]["claims"][0]["value"] = 11  # edited after sealing
+    with pytest.raises(ValidationError, match="proposal_hash mismatch"):
+        AuditTrace.model_validate(t)
+
+
+def test_source_swap_breaks_the_fingerprint(minimal):
+    t = seal(minimal)
+    t["sources"][0]["content_hash"] = "sha256:" + "1" * 64
+    with pytest.raises(ValidationError, match="input_fingerprint mismatch"):
+        AuditTrace.model_validate(t)
+
+
+def test_source_from_another_case_is_rejected(minimal):
+    minimal["sources"][0]["case_id"] = "C-2"
+    expect_invalid(minimal, "belongs to case C-2")
+
+
+def test_shared_reference_source_has_no_case(minimal):
+    minimal["sources"][0]["case_id"] = None
+    build(minimal)
+
+
+def test_duplicate_node_ids(minimal):
+    minimal["observations"].append(copy.deepcopy(minimal["observations"][0]))
+    expect_invalid(minimal, "duplicate id obs_x")
+
+
+# ---------------------------------------------------------------------- references (ADR-006)
+
+
+def test_auditor_references_must_resolve(minimal):
+    minimal["policy_results"][0]["claim_ids"] = ["obs_ghost"]
+    expect_invalid(minimal, "pr_max_x --uses--> obs_ghost: unknown id")
+
+
+def test_unlisted_dangling_agent_reference(minimal):
+    minimal["proposal"]["evidence_refs"].append("ev_ghost")
+    expect_invalid(minimal, "agent reference ev_ghost does not resolve")
+
+
+def test_dangling_agent_reference_listed_is_accepted_but_blocks(minimal):
+    minimal["proposal"]["evidence_refs"].append("ev_ghost")
+    minimal["unresolved_refs"] = ["ev_ghost"]
+    expect_invalid(minimal, "verdict misses blocker")
+    minimal["verdict"]["decision"] = "escalate_to_human"
+    minimal["verdict"]["blockers"] = [{"code": "unresolved_reference", "subject": "ev_ghost"}]
+    t = build(minimal)
+    assert t.compute_blockers()[0].code is BlockerCode.UNRESOLVED_REFERENCE
+
+
+def test_tool_call_output_must_resolve_or_be_listed(minimal):
+    minimal["proposal"]["tool_calls"] = [
+        {
+            "id": "tc_1",
+            "tool": "lookup",
+            "called_at": "2026-11-03T09:00:00Z",
+            "status": "ok",
+            "result_source_ids": ["src_ghost"],
+        }
+    ]
+    expect_invalid(minimal, "agent reference src_ghost does not resolve")
+
+
+def test_unresolved_refs_cannot_list_resolvable_ids(minimal):
+    minimal["unresolved_refs"] = ["ev_1"]
+    expect_invalid(minimal, "unresolved_refs lists ev_1")
+
+
+def test_unresolved_refs_cannot_repeat(minimal):
+    minimal["proposal"]["evidence_refs"].append("ev_ghost")
+    minimal["unresolved_refs"] = ["ev_ghost", "ev_ghost"]
+    expect_invalid(minimal, "unresolved_refs lists an id twice")
+
+
+def test_confidence_refs_must_resolve_and_be_unique(minimal):
+    comp = minimal["verdict"]["confidence"]["components"][0]
+    comp["refs"] = ["cv_x", "cv_x"]
+    expect_invalid(minimal, "lists a ref twice")
+    comp["refs"] = ["cf_ghost"]
+    expect_invalid(minimal, "vd_1 --weighed--> cf_ghost: unknown id")
+
+
+def test_verdict_rationale_citations_must_resolve(minimal):
+    minimal["verdict"]["rationale"] = {
+        "text": "See [ev_ghost].",
+        "cited_ids": ["ev_ghost"],
+        "generator": "template",
+        "generator_version": "1.0.0",
+    }
+    expect_invalid(minimal, "vd_1 --cites--> ev_ghost: unknown id")
+
+
+# ---------------------------------------------------------------------- observations
+
+
+def test_observations_must_use_obs_prefix(minimal):
+    minimal["observations"][0]["id"] = "clm_sneaky"
+    minimal["policy_results"][0]["claim_ids"] = ["clm_sneaky"]
+    minimal["verifications"][0]["observation_ids"] = []
+    minimal["verifications"][0]["status"] = "insufficient"
+    minimal["steps"][1]["outputs"] = []
+    expect_invalid(minimal, "observations must use the 'obs_' prefix")
+
+
+def test_observation_derivation_cycle(minimal):
+    minimal["observations"] += [
+        {"id": "obs_a", "field": "x.a", "value": 1, "derived_from": ["obs_b"], "derivation": "f"},
+        {"id": "obs_b", "field": "x.b", "value": 2, "derived_from": ["obs_a"], "derivation": "f"},
+    ]
+    minimal["steps"][1]["outputs"] += ["obs_a", "obs_b"]
+    expect_invalid(minimal, "observation obs_a is part of a derivation cycle")
+
+
+# ---------------------------------------------------------------------- verifications
+
+
+def test_every_agent_claim_needs_one_verification(minimal):
+    minimal["verifications"] = []
+    minimal["steps"][2]["outputs"] = []
+    minimal["verdict"]["confidence"]["components"][0]["refs"] = []
+    minimal["verdict"]["rationale"]["text"] = "Within policy [pr_max_x]."
+    minimal["verdict"]["rationale"]["cited_ids"] = ["pr_max_x"]
+    minimal["steps"][4]["inputs"] = ["step_4"]
+    expect_invalid(minimal, "agent claim clm_x has 0 verifications")
+
+
+def test_two_verifications_of_one_claim(minimal):
+    second = copy.deepcopy(minimal["verifications"][0])
+    second["id"] = "cv_x2"
+    minimal["verifications"].append(second)
+    minimal["steps"][2]["outputs"].append("cv_x2")
+    expect_invalid(minimal, "agent claim clm_x has 2 verifications")
+
+
+def test_verification_must_check_every_resolvable_citation(minimal):
+    minimal["verifications"][0]["checked_evidence_ids"] = []
+    expect_invalid(minimal, "must check exactly the claim's resolvable citations")
+
+
+def test_ungrounded_status_must_match_grounding(minimal):
+    v = minimal["verifications"][0]
+    v.update(status="ungrounded", observation_ids=[], checked_evidence_ids=[])
+    expect_invalid(minimal, "status ungrounded but claim clm_x has resolvable grounding")
+
+
+def test_claim_with_only_dangling_citations_must_be_ungrounded(minimal):
+    claim = minimal["proposal"]["claims"][0]
+    claim["evidence_ids"] = ["ev_ghost"]
+    minimal["proposal"]["evidence_refs"] = ["ev_ghost"]
+    minimal["proposal"]["rationale"] = {"text": "x is 10 [clm_x].", "cited_ids": ["clm_x"]}
+    minimal["unresolved_refs"] = ["ev_ghost"]
+    minimal["verifications"][0]["checked_evidence_ids"] = []
+    expect_invalid(minimal, "status supported but claim clm_x has no resolvable grounding")
+
+
+def test_verification_compares_same_field(minimal):
+    minimal["observations"].append(
+        {"id": "obs_y", "field": "x.other", "value": 10, "evidence_ids": ["ev_1"]}
+    )
+    minimal["steps"][1]["outputs"].append("obs_y")
+    minimal["verifications"][0]["observation_ids"] = ["obs_y"]
+    expect_invalid(minimal, "compares x.amount with obs_y about x.other")
+
+
+def test_verification_observation_must_come_from_cited_evidence(minimal):
+    minimal["evidence"].append(evidence("ev_2", "amount: 10 (copy)"))
+    minimal["observations"].append(
+        {"id": "obs_y", "field": "x.amount", "value": 10, "evidence_ids": ["ev_2"]}
+    )
+    minimal["steps"][0]["outputs"].append("ev_2")
+    minimal["steps"][1]["outputs"].append("obs_y")
+    minimal["verifications"][0]["observation_ids"] = ["obs_y"]
+    expect_invalid(minimal, "obs_y is not read from evidence the claim cites")
+
+
+def test_derived_agent_claim_is_verified_against_derived_observation(minimal):
+    p = minimal["proposal"]
+    p["claims"].append(
+        {
+            "id": "clm_double",
+            "field": "x.double",
+            "value": 20,
+            "derived_from": ["clm_x"],
+            "derivation": "double_v1",
+        }
+    )
+    minimal["observations"].append(
+        {
+            "id": "obs_double",
+            "field": "x.double",
+            "value": 20,
+            "derived_from": ["obs_x"],
+            "derivation": "double_v1",
+        }
+    )
+    minimal["verifications"].append(
+        {
+            "id": "cv_double",
+            "claim_id": "clm_double",
+            "status": "supported",
+            "observation_ids": ["obs_double"],
+            "method": "recompute",
+            "method_version": "1.0.0",
+            "explanation": "Recomputed from verified inputs.",
+        }
+    )
+    minimal["steps"][1]["outputs"].append("obs_double")
+    minimal["steps"][2]["outputs"].append("cv_double")
+    build(minimal)
+
+
+# ---------------------------------------------------------------------- usage of claims
+
+
+def _make_claim_insufficient(trace: dict[str, Any]) -> None:
+    trace["verifications"][0]["status"] = "insufficient"
+
+
+def test_policy_cannot_use_unverified_agent_claim(minimal):
+    _make_claim_insufficient(minimal)
+    minimal["policy_results"][0]["claim_ids"] = ["clm_x"]
+    expect_invalid(minimal, "pr_max_x relies on clm_x")
+
+
+def test_policy_may_use_supported_agent_claim(minimal):
+    minimal["policy_results"][0]["claim_ids"] = ["clm_x"]
+    build(minimal)
+
+
+def test_prediction_cannot_use_unverified_agent_claim(minimal):
+    _make_claim_insufficient(minimal)
+    minimal["prediction"] = {
+        "id": "pred_1",
+        "target": "x.event",
+        "probability": 0.2,
+        "model_name": "m",
+        "model_version": "1",
+        "input_claim_ids": ["clm_x"],
+    }
+    minimal["steps"][3]["outputs"].append("pred_1")
+    expect_invalid(minimal, "pred_1 relies on clm_x")
+
+
+def _add_income_conflict(trace: dict[str, Any], resolved: bool, chosen: str = "obs_x") -> None:
+    trace["conflicts"] = [
+        {
+            "id": "cf_x",
+            "kind": "value_mismatch",
+            "fields": ["x.amount"],
+            "claim_ids": ["clm_x", "obs_x"],
+            "severity": 0.1,
+            "description": "Test conflict.",
+            "resolution": (
+                {"method": "prefer_observation_v1", "chosen_claim_id": chosen, "rationale": "Test."}
+                if resolved
+                else None
+            ),
+        }
+    ]
+    trace["steps"][2]["outputs"].append("cf_x")
+
+
+def test_conflict_resolution_cannot_choose_unverified_agent_claim(minimal):
+    _make_claim_insufficient(minimal)
+    _add_income_conflict(minimal, resolved=True, chosen="clm_x")
+    expect_invalid(minimal, "cf_x relies on clm_x")
+
+
+def test_conflict_claims_must_be_about_its_fields(minimal):
+    _add_income_conflict(minimal, resolved=True)
+    minimal["conflicts"][0]["fields"] = ["x.other"]
+    expect_invalid(minimal, "claim clm_x is about x.amount")
+
+
+def test_unresolved_conflict_blocks_approval(minimal):
+    _add_income_conflict(minimal, resolved=False)
+    expect_invalid(minimal, r"verdict misses blocker \('unresolved_conflict', 'cf_x'\)")
+    minimal["verdict"]["blockers"] = [{"code": "unresolved_conflict", "subject": "cf_x"}]
+    expect_invalid(minimal, "APPROVE is not allowed with blockers")
+
+
+# ---------------------------------------------------------------------- policy
+
+
+def test_rule_version_must_match_snapshot(minimal):
+    minimal["policy_results"][0]["rule_version"] = "2.0.0"
+    expect_invalid(minimal, "rule_version 2.0.0 != snapshot 1.0.0")
+
+
+def test_effect_must_match_rule(minimal):
+    r = minimal["policy_results"][0]
+    r.update(status="fail", effect="escalate")
+    expect_invalid(minimal, "effect escalate but rule rule_max_x prescribes deny")
+
+
+def test_result_claims_must_cover_rule_field(minimal):
+    minimal["observations"].append(
+        {"id": "obs_y", "field": "x.other", "value": 1, "evidence_ids": ["ev_1"]}
+    )
+    minimal["steps"][1]["outputs"].append("obs_y")
+    minimal["policy_results"][0]["claim_ids"] = ["obs_y"]
+    expect_invalid(minimal, "none of its claims is about rule field x.amount")
+
+
+def test_every_rule_needs_exactly_one_result(minimal):
+    minimal["policy_results"] = []
+    minimal["steps"][3]["outputs"] = []
+    minimal["verdict"]["rationale"]["text"] = "Supported [cv_x]."
+    minimal["verdict"]["rationale"]["cited_ids"] = ["cv_x"]
+    expect_invalid(minimal, "rule rule_max_x has 0 results")
+
+
+def test_result_for_unknown_rule(minimal):
+    minimal["policy_results"][0]["rule_id"] = "rule_ghost"
+    expect_invalid(minimal, "pr_max_x --evaluates--> rule_ghost: unknown id")
+
+
+def test_hard_policy_deny_lets_the_auditor_deny_an_approval(minimal):
+    minimal["observations"][0]["value"] = 500
+    r = minimal["policy_results"][0]
+    r.update(status="fail", observed_value=500, effect="deny")
+    v = minimal["verdict"]
+    v["decision"] = "deny"
+    v["blockers"] = [{"code": "policy_deny", "subject": "pr_max_x"}]
+    t = build(minimal)
+    assert t.verdict.decision is Decision.DENY
+    v["decision"] = "escalate_to_human"  # escalating instead is also allowed
+    build(minimal)
+
+
+# ---------------------------------------------------------------------- audit steps
+
+
+def test_step_orders_must_be_unique(minimal):
+    minimal["steps"][1]["order"] = 1
+    expect_invalid(minimal, "audit step orders must be unique")
+
+
+def test_steps_may_only_reference_earlier_steps(minimal):
+    minimal["steps"][0]["inputs"].append("step_2")
+    expect_invalid(minimal, "step_1 references step_2, which is not an earlier step")
+
+
+def test_steps_cannot_output_agent_nodes(minimal):
+    minimal["steps"][2]["outputs"].append("clm_x")
+    expect_invalid(minimal, "steps produce findings, not 'clm'")
+
+
+def test_every_finding_is_produced_by_exactly_one_step(minimal):
+    minimal["steps"][2]["outputs"] = []
+    expect_invalid(minimal, "cv_x must be output by exactly one step, got 0")
+    minimal["steps"][2]["outputs"] = ["cv_x"]
+    minimal["steps"][3]["outputs"].append("cv_x")
+    expect_invalid(minimal, "cv_x must be output by exactly one step, got 2")
+
+
+def test_exactly_one_decide_step(minimal):
+    minimal["steps"][4]["kind"] = "assess_confidence"
+    expect_invalid(minimal, "expected exactly 1 decide step, found 0")
+
+
+def test_decide_step_is_last(minimal):
+    minimal["steps"][4]["order"] = 0
+    minimal["steps"][4]["inputs"] = []
+    expect_invalid(minimal, "the decide step must be the last step")
+
+
+def test_decide_step_outputs_the_verdict(minimal):
+    minimal["steps"][4]["outputs"] = []
+    minimal["steps"][3]["outputs"].append("vd_1")
+    expect_invalid(minimal, "the decide step must output the verdict")
+
+
+# ---------------------------------------------------------------------- verdict vs graph
+
+
+def test_verdict_must_judge_the_embedded_proposal(minimal):
+    minimal["verdict"]["proposal_id"] = "prop_other"
+    expect_invalid(minimal, "verdict judges prop_other")
+
+
+def test_verdict_must_copy_the_proposed_decision(minimal):
+    minimal["verdict"]["proposed_decision"] = "escalate_to_human"
+    minimal["verdict"]["decision"] = "escalate_to_human"
+    expect_invalid(minimal, "verdict.proposed_decision does not match")
+
+
+def test_verdict_cannot_invent_blockers(minimal):
+    minimal["verdict"]["decision"] = "escalate_to_human"
+    minimal["verdict"]["blockers"] = [{"code": "unresolved_conflict", "subject": "pr_max_x"}]
+    expect_invalid(minimal, "verdict lists unfounded blocker")
+
+
+def test_verdict_cannot_hide_blockers(example):
+    example["verdict"]["blockers"] = [
+        b for b in example["verdict"]["blockers"] if b["subject"] != "cf_income"
+    ]
+    expect_invalid(example, "verdict misses blocker \\('unresolved_conflict', 'cf_income'\\)")
+
+
+def test_example_cannot_be_flipped_to_approve(example):
+    example["verdict"]["decision"] = "approve"
+    expect_invalid(example, "APPROVE is not allowed with blockers")
+
+
+def test_contradicted_claim_blocks_approval(minimal):
+    minimal["verifications"][0]["status"] = "contradicted"
+    minimal["verdict"]["blockers"] = [{"code": "claim_contradicted", "subject": "cv_x"}]
+    expect_invalid(minimal, r"APPROVE is not allowed with blockers: claim_contradicted\(cv_x\)")
+
+
+def test_run_cannot_finish_before_it_starts(minimal):
+    minimal["run"]["finished_at"] = "2026-11-03T09:59:59Z"
+    expect_invalid(minimal, "run finished before it started")
+
+
+def test_verification_of_unknown_claim_is_a_dangling_reference(minimal):
+    extra = copy.deepcopy(minimal["verifications"][0])
+    extra.update(id="cv_ghost", claim_id="clm_ghost")
+    minimal["verifications"].append(extra)
+    minimal["steps"][2]["outputs"].append("cv_ghost")
+    expect_invalid(minimal, "cv_ghost --verifies--> clm_ghost: unknown id")
+
+
+def test_verification_against_unknown_observation_is_a_dangling_reference(minimal):
+    minimal["verifications"][0]["observation_ids"] = ["obs_ghost"]
+    expect_invalid(minimal, "cv_x --compared_with--> obs_ghost: unknown id")

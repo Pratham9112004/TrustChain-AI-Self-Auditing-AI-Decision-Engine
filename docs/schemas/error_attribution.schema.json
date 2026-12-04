@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trustchain.local/schemas/ErrorAttribution.json",
+  "$defs": {
+    "AttributedCause": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "anyOf": [
+            {
+              "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Graph node blamed (in the attributed trace); None only for UNATTRIBUTED.",
+          "title": "Node Id"
+        },
+        "category": {
+          "$ref": "#/$defs/ErrorCategory"
+        },
+        "weight": {
+          "description": "Share of blame. Weights in one attribution sum to 1.",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Weight",
+          "type": "number"
+        },
+        "explanation": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Explanation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "category",
+        "weight",
+        "explanation"
+      ],
+      "title": "AttributedCause",
+      "type": "object"
+    },
+    "DecisionCorrectness": {
+      "enum": [
+        "correct_approve",
+        "correct_deny",
+        "false_approve",
+        "false_deny",
+        "escalated"
+      ],
+      "title": "DecisionCorrectness",
+      "type": "string"
+    },
+    "ErrorCategory": {
+      "enum": [
+        "agent_misreported_evidence",
+        "agent_reasoning_error",
+        "source_unreliable",
+        "extraction_error",
+        "verification_error",
+        "conflict_misresolved",
+        "missing_information",
+        "policy_gap",
+        "risk_model_error",
+        "confidence_miscalibrated",
+        "unattributed"
+      ],
+      "title": "ErrorCategory",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "pattern": "^ea_[a-z0-9][a-z0-9_.-]{0,63}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "trace_id": {
+      "pattern": "^trc_[a-z0-9][a-z0-9_.-]{0,63}$",
+      "title": "Trace Id",
+      "type": "string"
+    },
+    "outcome_id": {
+      "pattern": "^out_[a-z0-9][a-z0-9_.-]{0,63}$",
+      "title": "Outcome Id",
+      "type": "string"
+    },
+    "proposal_correctness": {
+      "$ref": "#/$defs/DecisionCorrectness",
+      "description": "Would the agent's proposed decision have been right?"
+    },
+    "verdict_correctness": {
+      "$ref": "#/$defs/DecisionCorrectness",
+      "description": "Was the auditor's verdict right?"
+    },
+    "causes": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AttributedCause"
+      },
+      "title": "Causes",
+      "type": "array"
+    },
+    "method": {
+      "description": "Attribution algorithm, e.g. 'counterfactual_v1'.",
+      "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+      "title": "Method",
+      "type": "string"
+    },
+    "method_version": {
+      "pattern": "^\\S{1,64}$",
+      "title": "Method Version",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "trace_id",
+    "outcome_id",
+    "proposal_correctness",
+    "verdict_correctness",
+    "method",
+    "method_version",
+    "created_at"
+  ],
+  "title": "ErrorAttribution",
+  "type": "object"
+}

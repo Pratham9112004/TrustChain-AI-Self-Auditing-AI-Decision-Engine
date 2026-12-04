@@ -1,0 +1,376 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trustchain.local/schemas/DecisionProposal.json",
+  "$defs": {
+    "Claim": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "'clm_' = asserted by the agent, 'obs_' = auditor observation.",
+          "pattern": "^(?:clm|obs)_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "field": {
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "evidence_ids": {
+          "default": [],
+          "description": "Evidence cited for an observed claim.",
+          "items": {
+            "pattern": "^ev_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Evidence Ids",
+          "type": "array"
+        },
+        "derived_from": {
+          "default": [],
+          "description": "Input claims of a derived claim (same author only).",
+          "items": {
+            "pattern": "^(?:clm|obs)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Derived From",
+          "type": "array"
+        },
+        "derivation": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Versioned derivation function, e.g. 'dti_v1'. Derived only.",
+          "title": "Derivation"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Author's confidence that the claim reflects its evidence/inputs. For agent claims this is self-reported and never trusted by the auditor. It is not the probability that the claim is TRUE; that depends on source reliability.",
+          "title": "Confidence"
+        }
+      },
+      "required": [
+        "id",
+        "field",
+        "value"
+      ],
+      "title": "Claim",
+      "type": "object"
+    },
+    "Decision": {
+      "description": "The three possible outputs. Abstaining is a first-class decision (principle 4).",
+      "enum": [
+        "approve",
+        "deny",
+        "escalate_to_human"
+      ],
+      "title": "Decision",
+      "type": "string"
+    },
+    "JsonValue": {},
+    "Rationale": {
+      "additionalProperties": false,
+      "description": "Free text plus the node IDs it cites. It explains; it never decides.\n\nInline citations are written ``[ev_xxx]``, and every one must also be listed in\n``cited_ids``. Whether the cited IDs *exist* is checked by the trace: strictly for\nthe auditor's own rationale, and as an audit finding for the agent's (ADR-006).",
+      "properties": {
+        "text": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "cited_ids": {
+          "default": [],
+          "items": {
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Cited Ids",
+          "type": "array"
+        },
+        "generator": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "'template' or 'llm:<model-id>'. Required for verdicts.",
+          "title": "Generator"
+        },
+        "generator_version": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Generator Version"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "Rationale",
+      "type": "object"
+    },
+    "Task": {
+      "additionalProperties": false,
+      "description": "What the agent was asked to decide.",
+      "properties": {
+        "kind": {
+          "description": "Task type; selects the domain plugin and policy pack.",
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Kind",
+          "type": "string"
+        },
+        "case_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+          "title": "Case Id",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        }
+      },
+      "required": [
+        "kind",
+        "case_id"
+      ],
+      "title": "Task",
+      "type": "object"
+    },
+    "ToolCall": {
+      "additionalProperties": false,
+      "description": "A tool invocation the agent *reports* having made. The auditor checks its outputs.",
+      "properties": {
+        "id": {
+          "pattern": "^tc_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "tool": {
+          "description": "Tool name, e.g. 'credit_bureau.pull'.",
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Tool",
+          "type": "string"
+        },
+        "tool_version": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool Version"
+        },
+        "arguments": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Arguments",
+          "type": "object"
+        },
+        "called_at": {
+          "format": "date-time",
+          "title": "Called At",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ToolCallStatus"
+        },
+        "output_hash": {
+          "anyOf": [
+            {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Hash of the raw tool output, as the agent saw it.",
+          "title": "Output Hash"
+        },
+        "result_source_ids": {
+          "default": [],
+          "description": "Store sources the tool output was ingested as.",
+          "items": {
+            "pattern": "^src_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Result Source Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "tool",
+        "called_at",
+        "status"
+      ],
+      "title": "ToolCall",
+      "type": "object"
+    },
+    "ToolCallStatus": {
+      "enum": [
+        "ok",
+        "error"
+      ],
+      "title": "ToolCallStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "pattern": "^prop_[a-z0-9][a-z0-9_.-]{0,63}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "agent_id": {
+      "description": "Which agent proposed this, e.g. 'underwriter-llm'.",
+      "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+      "title": "Agent Id",
+      "type": "string"
+    },
+    "agent_version": {
+      "pattern": "^\\S{1,64}$",
+      "title": "Agent Version",
+      "type": "string"
+    },
+    "task": {
+      "$ref": "#/$defs/Task"
+    },
+    "proposed_decision": {
+      "$ref": "#/$defs/Decision"
+    },
+    "claims": {
+      "default": [],
+      "description": "The agent's claims ('clm_' ids).",
+      "items": {
+        "$ref": "#/$defs/Claim"
+      },
+      "title": "Claims",
+      "type": "array"
+    },
+    "evidence_refs": {
+      "default": [],
+      "description": "Every evidence item the agent consulted (its bibliography).",
+      "items": {
+        "pattern": "^ev_[a-z0-9][a-z0-9_.-]{0,63}$",
+        "type": "string"
+      },
+      "title": "Evidence Refs",
+      "type": "array"
+    },
+    "tool_calls": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ToolCall"
+      },
+      "title": "Tool Calls",
+      "type": "array"
+    },
+    "rationale": {
+      "$ref": "#/$defs/Rationale"
+    },
+    "context": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "description": "Free-form agent context. Recorded and hashed, never used to decide.",
+      "title": "Context",
+      "type": "object"
+    },
+    "submitted_at": {
+      "format": "date-time",
+      "title": "Submitted At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "agent_id",
+    "agent_version",
+    "task",
+    "proposed_decision",
+    "rationale",
+    "submitted_at"
+  ],
+  "title": "DecisionProposal",
+  "type": "object"
+}

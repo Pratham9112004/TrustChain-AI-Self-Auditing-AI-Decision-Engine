@@ -1,0 +1,451 @@
+# TrustChain AI: Architecture
+
+> Status: **Phase 0: scaffold and contracts.** The data contracts, JSON Schemas, a
+> validated example trace and the repository skeleton exist. Every running component
+> below (API, auditor engine, plugins, simulator, UI) is the *planned* design.
+> Section 11 shows what exists today.
+
+## 1. What the system does
+
+An AI **agent** does a task (in the demo: underwrite a loan application) and submits a
+**DecisionProposal**: its proposed decision, the claims it relies on, the evidence it
+cites, the tools it called and its rationale.
+
+TrustChain is an **auditor that is independent of the agent**. It does not trust the
+proposal. It fetches the evidence itself, reads its own observations from it, checks
+every claim against the evidence the claim cites, looks for conflicts and gaps, applies
+policy deterministically, scores its confidence, and issues a **Verdict**:
+`APPROVE`, `DENY` or `ESCALATE_TO_HUMAN`. Every verdict comes with an **AuditTrace**, a
+machine-readable record of the whole chain:
+
+```
+proposal → evidence used → observations → claim verifications → conflicts / missing info
+         → policy results → confidence → verdict → (later) outcome → error attribution
+```
+
+The trace is not written after the fact. Each record in it is produced by deterministic
+code while the verdict is being computed, and the trace refuses to exist if its pieces
+don't fit together (§8).
+
+### Design principles
+
+The code and ADRs refer to these by number.
+
+1. **The audit trail is a byproduct of computation, never a post-hoc narrative.**
+   Verdict, confidence and trace come from deterministic code working on structured
+   records. An LLM may extract claims from unstructured text and phrase rationales. It
+   may not decide, score, or override policy.
+2. **Every claim links to evidence, and every piece of evidence has provenance:** source
+   ID, timestamp, content hash and extraction method.
+3. **Hard policy constraints are enforced by a deterministic policy engine.** Neither the
+   agent nor an LLM can override them.
+4. **Three outputs, not two:** `APPROVE`, `DENY`, `ESCALATE_TO_HUMAN`. The auditor
+   abstains when confidence is low or conflicts are unresolved.
+5. **Replayable:** same inputs + same component versions ⇒ same verdict. LLM calls are
+   temperature 0 and cached; a MockLLM covers tests and offline work.
+6. **Learning must be measurable** (calibration curves, source-reliability and
+   agent-reliability trajectories), not just claimed.
+7. **Every LLM-produced rationale is validated:** every ID it cites must exist in the
+   evidence graph.
+
+## 2. The trust boundary
+
+```mermaid
+flowchart LR
+    subgraph AGENT["Agent side (untrusted)"]
+        AG["AI agent<br/>(LLM, model, rules...)"]
+        SDK["sdk/<br/>builds DecisionProposal"]
+        AG --> SDK
+    end
+
+    STORE[("Evidence store<br/>Sources + Evidence<br/>(content-hashed)")]
+
+    subgraph AUD["Auditor side: core/ (domain-agnostic)"]
+        direction TB
+        RES["Resolve references<br/>(case-scoped)"]
+        OBS["Observe<br/>(auditor's own reading)"]
+        VER["Verify claims<br/>vs cited evidence"]
+        CF["Detect conflicts"]
+        POL["Policy engine<br/>(deterministic)"]
+        MISS["Check completeness"]
+        RISK["Predict<br/>(optional risk model)"]
+        CONF["Confidence"]
+        DEC["Decide<br/>(gate rules, §7)"]
+        TR["AuditTrace<br/>(validated on build)"]
+        RES --> OBS --> VER --> CF --> POL --> MISS --> RISK --> CONF --> DEC --> TR
+    end
+
+    subgraph PLUG["plugins/ (domain)"]
+        PACK["Policy packs<br/>(declarative rules)"]
+        ADP["Adapters<br/>(documents → Evidence)"]
+    end
+
+    LLM{{"LLM provider<br/>temp 0, cached / MockLLM"}}
+    API["api/ (FastAPI)"]
+    DB[("Trace store")]
+    FB["Feedback loop<br/>Outcome → ErrorAttribution<br/>→ reliability, calibration"]
+    SIM["simulator/<br/>(hidden ground truth)"]
+    UI["frontend/"]
+
+    SDK -- "DecisionProposal" --> API --> RES
+    STORE --> RES
+    ADP --> STORE
+    PACK -. "rule snapshot" .-> POL
+    LLM -. "extract" .-> ADP
+    LLM -. "phrase" .-> DEC
+    TR --> DB --> API -- "Verdict + trace_id" --> SDK
+    SIM -- "case documents" --> ADP
+    SIM -- "revealed outcomes" --> FB
+    DB --> FB
+    FB -. "versioned reliability,<br/>calibration" .-> CONF
+    DB --> UI
+```
+
+**Reading the diagram:**
+
+- **Solid arrows** carry data. **Dotted arrows** carry configuration or learned parameters.
+- **The agent never touches the auditor's internals.** `sdk/` may import only
+  `core.contracts`, so an agent built on the SDK can construct proposals and read
+  verdicts but cannot call the verifier, the policy engine or the confidence code. A test
+  enforces this (ADR-002).
+- **The agent's claims are hypotheses.** The auditor reads the evidence itself (its
+  *observations*, `obs_`) and compares. Policy is evaluated only on observations and on
+  agent claims that passed verification.
+- **The LLM** sits on two side paths only: extraction (an adapter turns text into
+  Evidence, `extraction_method = "llm"`) and rationale phrasing. It never decides.
+- **The simulator** holds ground truth. No auditor-side package (`core`, `plugins`, `sdk`,
+  `api`) may import it; only `demos/` wires it in (ADR-001).
+
+## 3. One audit, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as Agent (via sdk)
+    participant API as api/
+    participant AU as Auditor (core)
+    participant ST as Evidence store
+    participant P as Policy engine
+    participant DB as Trace store
+    A->>API: DecisionProposal (claims, evidence_refs, tool_calls, rationale)
+    API->>AU: audit(proposal)
+    AU->>ST: resolve refs within the proposal's case
+    ST-->>AU: Sources + Evidence (hash-checked); unknown refs → unresolved_refs
+    AU->>AU: observations (obs_) from evidence
+    AU->>AU: one ClaimVerification per agent claim
+    AU->>AU: conflicts across agent claims + observations; missing info
+    AU->>P: usable claims + rule snapshot
+    P-->>AU: one PolicyResult per rule
+    AU->>AU: prediction, confidence, blockers
+    AU->>AU: verdict (gate rules), rationale (citations checked)
+    AU->>DB: AuditTrace (immutable)
+    API-->>A: Verdict + trace_id
+    Note over A,DB: later...
+    API->>DB: Outcome, ErrorAttribution (append-only, linked by trace_id)
+    DB-->>AU: new versions of source/agent reliability + calibration
+```
+
+## 4. The contracts
+
+All contracts live in `core/contracts/` (Pydantic v2). They are frozen, reject unknown
+fields, and require timezone-aware timestamps (ADR-005).
+
+```mermaid
+classDiagram
+    direction LR
+    class AuditTrace {
+      trace_id: trc_
+      proposal_hash
+      input_fingerprint
+      component_versions
+      run: not replayed
+      unresolved_refs
+    }
+    class DecisionProposal {
+      id: prop_
+      agent_id, agent_version
+      task: kind + case_id
+      proposed_decision
+      evidence_refs: ev_
+      rationale
+      context
+    }
+    class Claim {
+      id: clm_ agent or obs_ auditor
+      field = value
+      evidence_ids or derived_from
+    }
+    class ToolCall {
+      id: tc_
+      result_source_ids: src_
+    }
+    class Source {
+      id: src_
+      case_id
+      content_hash
+    }
+    class Evidence {
+      id: ev_
+      content + content_hash
+      provenance
+    }
+    class ClaimVerification {
+      id: cv_
+      status
+    }
+    class Conflict {
+      id: cf_
+      resolution
+    }
+    class MissingInfo {
+      id: mi_
+      impact
+    }
+    class PolicyRule {
+      id: rule_
+      version
+    }
+    class PolicyResult {
+      id: pr_
+      status
+      effect
+    }
+    class Prediction {
+      id: pred_
+    }
+    class AuditStep {
+      id: step_
+      order
+      kind
+    }
+    class Verdict {
+      id: vd_
+      decision
+      blockers
+    }
+    class ConfidenceBreakdown {
+      overall
+      escalation_threshold
+      components
+    }
+    class Outcome {
+      id: out_
+      trace_id
+    }
+    class ErrorAttribution {
+      id: ea_
+      trace_id
+      causes
+    }
+
+    AuditTrace *-- DecisionProposal
+    DecisionProposal *-- Claim : clm_
+    DecisionProposal *-- ToolCall
+    AuditTrace *-- Source
+    AuditTrace *-- Evidence
+    AuditTrace *-- Claim : obs_ observations
+    AuditTrace *-- ClaimVerification
+    AuditTrace *-- PolicyRule : snapshot
+    AuditTrace *-- PolicyResult
+    AuditTrace *-- Conflict
+    AuditTrace *-- MissingInfo
+    AuditTrace *-- Prediction
+    AuditTrace *-- AuditStep
+    AuditTrace *-- Verdict
+    Verdict *-- ConfidenceBreakdown
+    Outcome ..> AuditTrace : trace_id
+    ErrorAttribution ..> AuditTrace : trace_id + node ids
+    ErrorAttribution ..> Outcome : outcome_id
+```
+
+| Contract | Role |
+|---|---|
+| `DecisionProposal` | Agent input: `agent_id`, `task`, `proposed_decision`, `claims[]`, `evidence_refs[]`, `tool_calls[]`, `rationale`, `context`. Untrusted; validated only for well-formedness. |
+| `Source`, `Evidence` | Store records. Evidence is a verbatim excerpt with provenance (source ID, locator, extraction method, extractor version, time) and a content hash checked on load. |
+| `Claim` | `field = value`. `clm_` = agent assertion, `obs_` = auditor observation. Observed (cites evidence) or derived (from same-author claims, by a named derivation). |
+| `ClaimVerification` | The auditor's check of one agent claim against the evidence *that claim cites*: `supported`, `contradicted`, `insufficient`, `ungrounded`. |
+| `Conflict` | Claims (from either party) that cannot all be true; resolved or not. |
+| `MissingInfo` | A field the auditor needed but could not establish (`absent` or only `unverified`). |
+| `PolicyRule`, `PolicyResult` | Declarative rule (field, operator, operand, severity, effects) and its evaluation. |
+| `Prediction` | Optional auditor forecast of the outcome (what `Outcome` is compared with). |
+| `ConfidenceBreakdown` | The auditor's probability that the *proposed* decision is correct, with recorded components. |
+| `Verdict` | The ruling: decision, blockers, confidence, rationale. |
+| `AuditTrace` | The bundle of all the above for one audit, plus the reasoning path (`AuditStep`s). |
+| `Outcome`, `ErrorAttribution` | Later, append-only records: what happened, and who was to blame. |
+
+## 5. IDs and cross-references
+
+Every ID is `<prefix>_<body>`. The prefix says what the node is **and who may mint it**
+(ADR-003). That is what lets the trace treat agent and auditor references differently.
+
+| Owner | Prefixes | Unique within | Body |
+|---|---|---|---|
+| Evidence store | `src_` `ev_` | everywhere | content-derived at ingestion |
+| Agent | `prop_` (global), `clm_` `tc_` | the proposal | agent's choice; untrusted |
+| Policy pack | `rule_` | everywhere, paired with `version` | author's choice (`rule_loan.max_dti`) |
+| Auditor | `obs_` `cv_` `pr_` `cf_` `mi_` `pred_` `step_` `vd_` | the trace | `make_id(prefix, *content)` → 16 hex, replay-stable |
+| Records | `trc_` `out_` `ea_` / `run_` | everywhere | content-derived / random (`run_` is not replayed) |
+
+- Inside a trace every node ID is unique; the global address of a node is
+  `(trace_id, node_id)`. `Outcome` and `ErrorAttribution` use exactly that.
+- **Agent references may dangle; auditor references may not** (ADR-006). An agent may
+  cite evidence that doesn't exist, or that belongs to another case. Such IDs must be
+  listed in `unresolved_refs`, *exactly* (no omissions, no extras), and each one blocks
+  approval. Every reference made by the auditor or the store must resolve.
+- Resolution is **case-scoped**: a source with a `case_id` must belong to the proposal's
+  case, so an agent cannot borrow another applicant's paystub.
+- The contracts check the *shape* of IDs only. Hand-written fixtures use readable bodies
+  (`ev_paystub_salary`); the engine will use `make_id`.
+
+## 6. The evidence graph
+
+Every record in the trace is a node. Edges are not stored separately: they come from the
+ID references inside the nodes, and `AuditTrace.references()` is the single definition.
+(The engine phase will load them into NetworkX.)
+
+| Edge | From → To |
+|---|---|
+| `asserts`, `references`, `called`, `cites` | proposal → agent claim / evidence / tool call / anything its rationale cites |
+| `produced` | tool call → source |
+| `excerpt_of` | evidence → source |
+| `supported_by`, `derived_from` | claim → evidence, claim → claim |
+| `verifies`, `compared_with`, `checked` | verification → agent claim / observation / evidence |
+| `evaluates`, `uses` | policy result → rule / claim; prediction → claim |
+| `involves`, `resolved_to` | conflict → claim |
+| `required_by` | missing info → rule |
+| `step_input`, `step_output` | step → any node |
+| `judges`, `blocked_by`, `cites`, `weighed` | verdict → proposal / blocker node / cited node / confidence input |
+
+The example in [`docs/examples/audit_trace.example.json`](examples/audit_trace.example.json),
+trimmed to what drives the verdict. The agent proposed APPROVE; the auditor escalated:
+
+```mermaid
+flowchart RL
+    prop["prop_underwriter_0042<br/>proposes APPROVE"]:::agent
+    clmI["clm_income 96k"]:::agent --> evP
+    clmE["clm_employment full_time"]:::agent --> ghost["ev_employer_letter<br/>(does not exist)"]:::bad
+    prop --> clmI
+    prop --> clmE
+    evP["ev_paystub_salary"] --> srcP["src_paystub_2026_10"]
+    evB["ev_bank_payroll"] --> srcB["src_bank_2026_10"]
+    obsS["obs_salary 96k"]:::aud --> evP
+    obsP["obs_payroll_credits 4.3k/mo"]:::aud --> evB
+    obsB["obs_income_from_bank ~68k<br/>(derived)"]:::aud --> obsP
+    cvI["cv_income SUPPORTED"]:::aud --> clmI
+    cvI --> obsS
+    cvE["cv_employment UNGROUNDED"]:::aud --> clmE
+    cf["cf_income UNRESOLVED"]:::bad --> clmI
+    cf --> obsS
+    cf --> obsB
+    pr["pr_employment_status<br/>NOT_EVALUABLE → escalate"]:::bad
+    mi["mi_employment_status<br/>blocking"]:::bad
+    vd["vd_app_2026_0042<br/>ESCALATE_TO_HUMAN"]:::bad --> cf
+    vd --> pr
+    vd --> mi
+    vd --> prop
+    classDef agent fill:#eef,stroke:#88a
+    classDef aud fill:#efe,stroke:#8a8
+    classDef bad fill:#fee,stroke:#c66
+```
+
+From the verdict you can walk back along the edges to the exact excerpt in a source
+document that drove each finding, and see which party asserted what.
+
+## 7. Verdict rules
+
+The auditor **gates** the agent's decision; it does not redo the task (ADR-007).
+
+**Blockers** are computed from the graph by `AuditTrace.compute_blockers()`:
+
+| Blocker | Raised by |
+|---|---|
+| `policy_deny` / `policy_escalate` | a policy result whose effect is `deny` / `escalate` |
+| `unresolved_conflict` | a conflict with no resolution |
+| `blocking_missing_info` | missing info with impact `blocking` |
+| `claim_contradicted` | an agent claim its own citations contradict |
+| `unresolved_reference` | each ID in `unresolved_refs` |
+| `low_confidence` | `confidence.overall < escalation_threshold` |
+
+The verdict must list **exactly** these blockers; it can neither hide nor invent one.
+Then:
+
+- **APPROVE** only if the agent proposed APPROVE **and** there are no blockers.
+- **DENY** only if the agent proposed DENY, **or** a hard policy rule denies.
+- **ESCALATE_TO_HUMAN** is always allowed: abstaining is never unsafe.
+
+Which of DENY/ESCALATE to choose when both are allowed is an engine policy, decided in
+the engine phase. The contract only guards the unsafe directions.
+
+## 8. What validation guarantees
+
+The JSON Schemas in `docs/schemas/` are **generated** from the models, and a test fails
+if the committed files drift (ADR-011). JSON Schema can describe shape, not
+cross-references, so full validation needs the Python models:
+
+| Check | JSON Schema | Pydantic |
+|---|---|---|
+| Types, enums, required fields, ranges | ✅ | ✅ |
+| ID prefix per field (e.g. `evidence_ids` must be `ev_…`) | ✅ | ✅ |
+| Evidence `content_hash` matches content | ❌ | ✅ |
+| Proposal well-formed (unique IDs, internal refs, agent may not cite auditor nodes) | ❌ | ✅ |
+| `proposal_hash` and `input_fingerprint` bind the trace to its inputs | ❌ | ✅ |
+| Node IDs unique; auditor refs resolve; agent refs resolve or are listed exactly in `unresolved_refs` | ❌ | ✅ |
+| Sources belong to the proposal's case | ❌ | ✅ |
+| Each agent claim verified exactly once, against all its resolvable citations, with same-field observations read from those citations | ❌ | ✅ |
+| Policy, prediction and conflict resolution use only observations or SUPPORTED agent claims | ❌ | ✅ |
+| One result per snapshotted rule; result effect matches the rule | ❌ | ✅ |
+| Derivations acyclic | ❌ | ✅ |
+| Every finding produced by exactly one step; steps ordered; one final DECIDE step outputs the verdict | ❌ | ✅ |
+| Verdict blockers = recomputed blockers; gate rules (§7); rationale citations exist | ❌ | ✅ |
+| Outcome/attribution match the trace; blamed nodes exist and fit the error category | ❌ | ✅ |
+
+## 9. Confidence, outcomes and learning
+
+- `ConfidenceBreakdown.overall` is defined as the auditor's probability that the
+  **proposed** decision is correct. That gives a single quantity to calibrate against
+  outcomes, including for escalated cases. Components (e.g. citation support, source
+  agreement, completeness) are recorded with their inputs, so the number can be
+  recomputed. The aggregation formula is named in `method` and chosen in the engine phase.
+- The breakdown also snapshots the learned **reliability per source type** and of the
+  **proposing agent** at decision time.
+- An **Outcome** arrives later (from the simulator in the demo): the actual value of the
+  predicted target, plus optionally revealed true facts.
+- **ErrorAttribution** judges both parties: `proposal_correctness` and
+  `verdict_correctness`. Comparing them measures what the auditor adds (bad proposals
+  caught) and what it costs (good proposals blocked). Blame is split over graph nodes in
+  categories that each belong to a party (agent, source, auditor, policy, unknown) and
+  may only point at matching node kinds; weights sum to 1.
+- Both records are append-only and linked by `trace_id`; a trace never changes after the
+  verdict (ADR-009). Learned parameters are published as new versions, so every past
+  verdict stays replayable.
+
+## 10. Determinism and replay
+
+- Auditor IDs are content-derived (`make_id`), so the same inputs produce the same IDs.
+- `proposal_hash` covers the proposal exactly as submitted. `input_fingerprint` covers
+  the proposal hash plus every resolved source's ID and content hash.
+- `component_versions` names everything on the auditor side whose change could change the
+  verdict: auditor, policy pack, verifier, confidence method, extractor, risk model, LLM.
+- `run` (run ID, start/finish time) is the only part allowed to differ between replays;
+  `AuditTrace.replay_view()` excludes it (ADR-010).
+
+## 11. Layout and status
+
+```
+core/contracts/      ✅ Phase 0: Pydantic contracts, ID scheme, hashing, schema export
+core/…               ⏳ auditor engine (resolve, observe, verify, conflicts, policy, confidence, decide)
+plugins/policy_packs ⏳ declarative rule sets per task kind
+plugins/adapters     ⏳ documents/APIs → Sources + Evidence
+sdk/                 ⏳ agent-side client (imports only core.contracts)
+api/                 ⏳ FastAPI service
+demos/               ⏳ end-to-end demo scripts
+simulator/           ⏳ synthetic world with hidden ground truth
+frontend/            ⏳ trace and evidence-graph viewer
+docs/                ✅ this file, DECISIONS.md, schemas/, examples/
+tests/               ✅ contract tests, schema drift, layout and dependency rules
+```
+
+Dependency direction (enforced by `tests/test_architecture.py`):
+`core → nothing internal`; `plugins → core`; `sdk → core.contracts`;
+`api → core, plugins`; `simulator → core.contracts`. None of `core`, `plugins`, `sdk`,
+`api` may import `simulator`.

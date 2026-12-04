@@ -1,0 +1,474 @@
+{
+  "schema_version": "1.0",
+  "trace_id": "trc_app_2026_0042_a1",
+  "proposal_hash": "sha256:7a756bea5b37def433d16398d947565259daad863d02c4d01ccaf25fe8ac3269",
+  "input_fingerprint": "sha256:c54f5f1792986b90159cdb21bac84f8e334d9b6710c359b115cc77c6e64351cc",
+  "component_versions": {
+    "auditor": "0.1.0",
+    "policy_pack": "loan_basic@1.0.0",
+    "verifier": "numeric_tolerance@1.0.0",
+    "confidence": "weighted_mean_v1",
+    "extractor": "structured@0.4.0",
+    "risk_model": "risk_baseline@0.0.0-example",
+    "llm": null
+  },
+  "run": {
+    "run_id": "run_7c1e9a2b5d3f4e60",
+    "started_at": "2026-11-03T10:15:02Z",
+    "finished_at": "2026-11-03T10:15:03Z"
+  },
+  "proposal": {
+    "id": "prop_underwriter_0042",
+    "agent_id": "underwriter-llm",
+    "agent_version": "2.3.0",
+    "task": {
+      "kind": "loan_underwriting",
+      "case_id": "APP-2026-0042",
+      "description": "Decide on a 25,000 USD personal loan application."
+    },
+    "proposed_decision": "approve",
+    "claims": [
+      {
+        "id": "clm_income",
+        "field": "applicant.annual_income",
+        "value": 96000,
+        "unit": "USD/year",
+        "evidence_ids": ["ev_paystub_salary"],
+        "confidence": 0.95
+      },
+      {
+        "id": "clm_monthly_debt",
+        "field": "applicant.monthly_debt",
+        "value": 1450,
+        "unit": "USD/month",
+        "evidence_ids": ["ev_bureau_obligations"],
+        "confidence": 0.95
+      },
+      {
+        "id": "clm_employment",
+        "field": "applicant.employment_status",
+        "value": "full_time",
+        "evidence_ids": ["ev_employer_letter"],
+        "confidence": 0.9
+      }
+    ],
+    "evidence_refs": ["ev_paystub_salary", "ev_bureau_obligations", "ev_employer_letter"],
+    "tool_calls": [
+      {
+        "id": "tc_bureau_pull",
+        "tool": "credit_bureau.pull",
+        "tool_version": "3.1",
+        "arguments": {"applicant_ref": "A-0042", "product": "full_report"},
+        "called_at": "2026-11-03T10:12:40Z",
+        "status": "ok",
+        "output_hash": "sha256:34e1243d2e47bbe133df666eed4650c1966ad48c4f8dd7f7f97e567c7b40fa88",
+        "result_source_ids": ["src_bureau_2026_11"]
+      }
+    ],
+    "rationale": {
+      "text": "Verified income of 96,000 USD/year [clm_income] from the applicant's paystub [ev_paystub_salary] and monthly obligations of 1,450 USD [clm_monthly_debt] give a debt-to-income ratio of about 18%, well under the 43% limit [rule_loan.max_dti]. Full-time employment is confirmed by the employer letter [ev_employer_letter]. Recommend approval.",
+      "cited_ids": [
+        "clm_income",
+        "ev_paystub_salary",
+        "clm_monthly_debt",
+        "rule_loan.max_dti",
+        "ev_employer_letter"
+      ],
+      "generator": "llm:example-model",
+      "generator_version": "prompt-7"
+    },
+    "context": {"channel": "online", "requested_amount": 25000, "agent_run_id": "r-881"},
+    "submitted_at": "2026-11-03T10:15:00Z"
+  },
+  "unresolved_refs": ["ev_employer_letter"],
+  "sources": [
+    {
+      "id": "src_paystub_2026_10",
+      "source_type": "paystub",
+      "case_id": "APP-2026-0042",
+      "issuer": "Acme Corp payroll",
+      "received_at": "2026-11-02T09:00:00Z",
+      "as_of": "2026-10-31T00:00:00Z",
+      "content_hash": "sha256:55db0d2ef6eb5af8be548e083201bb17b26c23266ac368eca5c394f5f0b13976",
+      "uri": "store://APP-2026-0042/paystub-2026-10.pdf"
+    },
+    {
+      "id": "src_bank_2026_10",
+      "source_type": "bank_statement",
+      "case_id": "APP-2026-0042",
+      "issuer": "First Example Bank",
+      "received_at": "2026-11-02T09:00:30Z",
+      "as_of": "2026-10-31T00:00:00Z",
+      "content_hash": "sha256:eaa32ec6a0d2f441772aed985035df7d0a2e6e444e5d297de6912244b8db96e4",
+      "uri": "store://APP-2026-0042/bank-2026-10.json"
+    },
+    {
+      "id": "src_bureau_2026_11",
+      "source_type": "credit_report",
+      "case_id": "APP-2026-0042",
+      "issuer": "Example Credit Bureau",
+      "received_at": "2026-11-03T10:12:41Z",
+      "as_of": "2026-11-03T10:12:41Z",
+      "content_hash": "sha256:34e1243d2e47bbe133df666eed4650c1966ad48c4f8dd7f7f97e567c7b40fa88",
+      "uri": "store://APP-2026-0042/bureau-2026-11.json"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev_paystub_salary",
+      "content": "Annual base salary: 96,000.00 USD",
+      "content_hash": "sha256:3e15324e90d7feb520c3290100b8e039df84a8f467b09062a3a331da550d7300",
+      "provenance": {
+        "source_id": "src_paystub_2026_10",
+        "locator": "page=1;field:annual_salary",
+        "extraction_method": "rule_based",
+        "extractor": "paystub-parser",
+        "extractor_version": "1.2.0",
+        "extracted_at": "2026-11-02T09:01:00Z"
+      }
+    },
+    {
+      "id": "ev_bank_payroll",
+      "content": "ACME CORP PAYROLL credits, Oct 2026: 4,300.00 USD (2 deposits)",
+      "content_hash": "sha256:257d34727987fa0bd03a5e70afd847d708fc04d56991a7a78e2971e1098ad686",
+      "provenance": {
+        "source_id": "src_bank_2026_10",
+        "locator": "field:payroll_credits_total",
+        "extraction_method": "structured_field",
+        "extractor": "bank-feed-adapter",
+        "extractor_version": "0.4.0",
+        "extracted_at": "2026-11-02T09:01:00Z"
+      }
+    },
+    {
+      "id": "ev_bureau_obligations",
+      "content": "Total monthly obligations: 1,450 USD",
+      "content_hash": "sha256:c33552622d072fe1e42c77ef0cbc88c231aa1dc4426b8410fa0d0fc759d03d30",
+      "provenance": {
+        "source_id": "src_bureau_2026_11",
+        "locator": "field:total_monthly_obligations",
+        "extraction_method": "structured_field",
+        "extractor": "bureau-adapter",
+        "extractor_version": "0.4.0",
+        "extracted_at": "2026-11-03T10:12:42Z"
+      }
+    }
+  ],
+  "observations": [
+    {
+      "id": "obs_salary",
+      "field": "applicant.annual_income",
+      "value": 96000,
+      "unit": "USD/year",
+      "evidence_ids": ["ev_paystub_salary"],
+      "confidence": 0.97
+    },
+    {
+      "id": "obs_payroll_credits",
+      "field": "applicant.monthly_net_payroll",
+      "value": 4300,
+      "unit": "USD/month",
+      "evidence_ids": ["ev_bank_payroll"],
+      "confidence": 0.99
+    },
+    {
+      "id": "obs_income_from_bank",
+      "field": "applicant.annual_income",
+      "value": 67895,
+      "unit": "USD/year",
+      "derived_from": ["obs_payroll_credits"],
+      "derivation": "net_to_gross_v1",
+      "confidence": 0.8
+    },
+    {
+      "id": "obs_monthly_debt",
+      "field": "applicant.monthly_debt",
+      "value": 1450,
+      "unit": "USD/month",
+      "evidence_ids": ["ev_bureau_obligations"],
+      "confidence": 0.99
+    },
+    {
+      "id": "obs_dti",
+      "field": "applicant.dti",
+      "value": 0.2563,
+      "derived_from": ["obs_income_from_bank", "obs_monthly_debt"],
+      "derivation": "dti_v1",
+      "confidence": 0.8
+    }
+  ],
+  "verifications": [
+    {
+      "id": "cv_income",
+      "claim_id": "clm_income",
+      "status": "supported",
+      "observation_ids": ["obs_salary"],
+      "checked_evidence_ids": ["ev_paystub_salary"],
+      "method": "numeric_tolerance",
+      "method_version": "1.0.0",
+      "explanation": "The cited paystub states 96,000 USD/year, matching the claim."
+    },
+    {
+      "id": "cv_monthly_debt",
+      "claim_id": "clm_monthly_debt",
+      "status": "supported",
+      "observation_ids": ["obs_monthly_debt"],
+      "checked_evidence_ids": ["ev_bureau_obligations"],
+      "method": "numeric_tolerance",
+      "method_version": "1.0.0",
+      "explanation": "The cited bureau report states 1,450 USD/month, matching the claim."
+    },
+    {
+      "id": "cv_employment",
+      "claim_id": "clm_employment",
+      "status": "ungrounded",
+      "method": "numeric_tolerance",
+      "method_version": "1.0.0",
+      "explanation": "The only cited evidence, ev_employer_letter, does not exist in this case's evidence store."
+    }
+  ],
+  "policy_rules": [
+    {
+      "id": "rule_loan.max_dti",
+      "version": "1.0.0",
+      "description": "Debt-to-income ratio must not exceed 43%.",
+      "field": "applicant.dti",
+      "operator": "le",
+      "operand": 0.43,
+      "severity": "hard",
+      "on_fail": "deny",
+      "on_missing": "escalate"
+    },
+    {
+      "id": "rule_loan.min_income",
+      "version": "1.0.0",
+      "description": "Annual income must be at least 30,000 USD.",
+      "field": "applicant.annual_income",
+      "operator": "ge",
+      "operand": 30000,
+      "severity": "hard",
+      "on_fail": "deny",
+      "on_missing": "escalate"
+    },
+    {
+      "id": "rule_loan.employment_status",
+      "version": "1.0.0",
+      "description": "Applicant must be employed full-time, part-time or self-employed.",
+      "field": "applicant.employment_status",
+      "operator": "in",
+      "operand": ["full_time", "part_time", "self_employed"],
+      "severity": "hard",
+      "on_fail": "deny",
+      "on_missing": "escalate"
+    }
+  ],
+  "policy_results": [
+    {
+      "id": "pr_max_dti",
+      "rule_id": "rule_loan.max_dti",
+      "rule_version": "1.0.0",
+      "status": "pass",
+      "claim_ids": ["obs_dti"],
+      "observed_value": 0.2563,
+      "effect": null
+    },
+    {
+      "id": "pr_min_income",
+      "rule_id": "rule_loan.min_income",
+      "rule_version": "1.0.0",
+      "status": "pass",
+      "claim_ids": ["obs_salary", "obs_income_from_bank"],
+      "observed_value": 67895,
+      "effect": null
+    },
+    {
+      "id": "pr_employment_status",
+      "rule_id": "rule_loan.employment_status",
+      "rule_version": "1.0.0",
+      "status": "not_evaluable",
+      "claim_ids": [],
+      "observed_value": null,
+      "effect": "escalate"
+    }
+  ],
+  "conflicts": [
+    {
+      "id": "cf_income",
+      "kind": "value_mismatch",
+      "fields": ["applicant.annual_income"],
+      "claim_ids": ["clm_income", "obs_salary", "obs_income_from_bank"],
+      "severity": 0.7,
+      "description": "Paystub salary (96,000) is 41% above the income implied by payroll deposits (about 67,895).",
+      "resolution": null
+    }
+  ],
+  "missing_info": [
+    {
+      "id": "mi_employment_status",
+      "field": "applicant.employment_status",
+      "reason": "unverified",
+      "required_by": ["rule_loan.employment_status"],
+      "impact": "blocking",
+      "description": "Employment status is only asserted by the agent, citing evidence that does not exist."
+    }
+  ],
+  "prediction": {
+    "id": "pred_default_12m",
+    "target": "loan.default_12m",
+    "probability": 0.11,
+    "model_name": "risk_baseline",
+    "model_version": "0.0.0-example",
+    "input_claim_ids": ["obs_dti", "obs_income_from_bank"]
+  },
+  "steps": [
+    {
+      "id": "step_01_resolve",
+      "order": 1,
+      "kind": "resolve_references",
+      "summary": "Loaded case APP-2026-0042 from the evidence store and resolved the proposal's references; ev_employer_letter was not found.",
+      "inputs": ["prop_underwriter_0042"],
+      "outputs": [
+        "src_paystub_2026_10",
+        "src_bank_2026_10",
+        "src_bureau_2026_11",
+        "ev_paystub_salary",
+        "ev_bank_payroll",
+        "ev_bureau_obligations"
+      ]
+    },
+    {
+      "id": "step_02_observe",
+      "order": 2,
+      "kind": "observe",
+      "summary": "Read income, payroll deposits and debt from the evidence; derived bank-implied income and a worst-case DTI.",
+      "inputs": ["ev_paystub_salary", "ev_bank_payroll", "ev_bureau_obligations"],
+      "outputs": [
+        "obs_salary",
+        "obs_payroll_credits",
+        "obs_income_from_bank",
+        "obs_monthly_debt",
+        "obs_dti"
+      ]
+    },
+    {
+      "id": "step_03_verify",
+      "order": 3,
+      "kind": "verify_claims",
+      "summary": "Checked each agent claim against the evidence it cites.",
+      "inputs": ["clm_income", "clm_monthly_debt", "clm_employment", "obs_salary", "obs_monthly_debt"],
+      "outputs": ["cv_income", "cv_monthly_debt", "cv_employment"]
+    },
+    {
+      "id": "step_04_conflicts",
+      "order": 4,
+      "kind": "detect_conflicts",
+      "summary": "Compared income claims across sources.",
+      "inputs": ["clm_income", "obs_salary", "obs_income_from_bank"],
+      "outputs": ["cf_income"]
+    },
+    {
+      "id": "step_05_policy",
+      "order": 5,
+      "kind": "evaluate_policy",
+      "summary": "Evaluated loan_basic@1.0.0 on observations, using the lower income while it is disputed.",
+      "inputs": [
+        "rule_loan.max_dti",
+        "rule_loan.min_income",
+        "rule_loan.employment_status",
+        "obs_dti",
+        "obs_salary",
+        "obs_income_from_bank",
+        "cv_employment"
+      ],
+      "outputs": ["pr_max_dti", "pr_min_income", "pr_employment_status"]
+    },
+    {
+      "id": "step_06_completeness",
+      "order": 6,
+      "kind": "check_completeness",
+      "summary": "Employment status has no usable claim.",
+      "inputs": ["pr_employment_status", "cv_employment"],
+      "outputs": ["mi_employment_status"]
+    },
+    {
+      "id": "step_07_predict",
+      "order": 7,
+      "kind": "predict",
+      "summary": "Estimated 12-month default probability from observations.",
+      "inputs": ["obs_dti", "obs_income_from_bank"],
+      "outputs": ["pred_default_12m"]
+    },
+    {
+      "id": "step_08_confidence",
+      "order": 8,
+      "kind": "assess_confidence",
+      "summary": "Scored citation support, source agreement and completeness.",
+      "inputs": [
+        "cv_income",
+        "cv_monthly_debt",
+        "cv_employment",
+        "cf_income",
+        "mi_employment_status",
+        "pred_default_12m"
+      ],
+      "outputs": []
+    },
+    {
+      "id": "step_09_decide",
+      "order": 9,
+      "kind": "decide",
+      "summary": "Blockers present, so the proposal to approve is escalated.",
+      "inputs": ["step_08_confidence", "pr_employment_status", "cf_income", "mi_employment_status"],
+      "outputs": ["vd_app_2026_0042"]
+    }
+  ],
+  "verdict": {
+    "id": "vd_app_2026_0042",
+    "proposal_id": "prop_underwriter_0042",
+    "proposed_decision": "approve",
+    "decision": "escalate_to_human",
+    "blockers": [
+      {"code": "policy_escalate", "subject": "pr_employment_status"},
+      {"code": "unresolved_conflict", "subject": "cf_income"},
+      {"code": "blocking_missing_info", "subject": "mi_employment_status"},
+      {"code": "unresolved_reference", "subject": "ev_employer_letter"},
+      {"code": "low_confidence", "subject": null}
+    ],
+    "confidence": {
+      "overall": 0.53,
+      "method": "weighted_mean_v1",
+      "components": [
+        {
+          "name": "citation_support",
+          "value": 0.67,
+          "weight": 1.0,
+          "explanation": "2 of 3 agent claims are supported by the evidence they cite; one cites evidence that does not exist.",
+          "refs": ["cv_income", "cv_monthly_debt", "cv_employment"]
+        },
+        {
+          "name": "source_agreement",
+          "value": 0.25,
+          "weight": 1.0,
+          "explanation": "Paystub and bank deposits disagree on income by 41%.",
+          "refs": ["cf_income"]
+        },
+        {
+          "name": "completeness",
+          "value": 0.67,
+          "weight": 1.0,
+          "explanation": "2 of 3 policy fields were established.",
+          "refs": ["mi_employment_status"]
+        }
+      ],
+      "escalation_threshold": 0.7,
+      "source_reliability": {"paystub": 0.8, "bank_statement": 0.95, "credit_report": 0.9},
+      "agent_reliability": 0.85
+    },
+    "rationale": {
+      "text": "Escalated to a human reviewer. Paystub income [obs_salary] is 41% higher than the income implied by payroll deposits [obs_income_from_bank], and this conflict [cf_income] is unresolved. Employment status could not be established [mi_employment_status]: the agent's only citation for it does not exist [cv_employment]. Confidence 0.53 is below the 0.70 threshold.",
+      "cited_ids": ["obs_salary", "obs_income_from_bank", "cf_income", "mi_employment_status", "cv_employment"],
+      "generator": "template",
+      "generator_version": "1.0.0"
+    }
+  }
+}

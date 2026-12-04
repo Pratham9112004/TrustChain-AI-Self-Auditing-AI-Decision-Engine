@@ -1,0 +1,517 @@
+"""AuditTrace: the self-contained, machine-readable record of one audit (deliverable 4).
+
+A trace is a *bundle*. It embeds the agent's proposal exactly as submitted, every store
+record the auditor resolved, the auditor's own observations and findings, the policy
+rules as evaluated, the ordered audit steps, and the verdict. Nodes refer to each other
+only by ID (ADR-004). On construction the trace checks that:
+
+1. node IDs are unique, and the trace is bound to its inputs by hash
+   (``proposal_hash``, ``input_fingerprint``);
+2. every reference the *auditor* makes resolves; every reference the *agent* makes
+   either resolves or is listed in ``unresolved_refs`` -- exactly those (ADR-006);
+3. every agent claim is verified exactly once, against all of its resolvable citations;
+4. policy, predictions and conflict resolutions use only auditor observations or
+   SUPPORTED agent claims -- never an unverified assertion;
+5. every auditor finding is produced by exactly one audit step, the steps form an
+   ordered DAG, and a single final DECIDE step outputs the verdict;
+6. the verdict's blockers equal the blockers recomputed from the graph, so the
+   verdict's safety rules (see ``verdict.py``) apply to the real findings.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from enum import StrEnum
+from typing import Literal, NamedTuple
+
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
+
+from core.contracts.assessment import Prediction
+from core.contracts.common import SCHEMA_VERSION, ContentHash, Contract, NonEmptyText, Version
+from core.contracts.evidence import Claim, Evidence, Source, derivation_cycles
+from core.contracts.findings import (
+    ClaimVerification,
+    Conflict,
+    MissingImpact,
+    MissingInfo,
+    VerificationStatus,
+)
+from core.contracts.hashing import canonical_json, content_hash
+from core.contracts.ids import (
+    AGENT_PREFIXES,
+    AUDITOR_PREFIXES,
+    STORE_PREFIXES,
+    GraphNodeId,
+    IdPrefix,
+    RunId,
+    StepId,
+    TraceId,
+    kind_of,
+)
+from core.contracts.policy import PolicyResult, PolicyRule, PolicyStatus, RuleEffect
+from core.contracts.proposal import DecisionProposal
+from core.contracts.verdict import Blocker, BlockerCode, Verdict
+
+
+class StepKind(StrEnum):
+    RESOLVE_REFERENCES = "resolve_references"  # fetch the case's sources/evidence from the store
+    OBSERVE = "observe"  # auditor reads its own observations from evidence
+    VERIFY_CLAIMS = "verify_claims"
+    DETECT_CONFLICTS = "detect_conflicts"
+    EVALUATE_POLICY = "evaluate_policy"
+    CHECK_COMPLETENESS = "check_completeness"
+    PREDICT = "predict"
+    ASSESS_CONFIDENCE = "assess_confidence"
+    DECIDE = "decide"
+
+
+class AuditStep(Contract):
+    """One step of the audit's reasoning path. Steps form a DAG via earlier-step refs."""
+
+    id: StepId
+    order: int = Field(ge=0)
+    kind: StepKind
+    summary: NonEmptyText
+    inputs: tuple[GraphNodeId, ...] = ()
+    outputs: tuple[GraphNodeId, ...] = ()
+
+
+class ComponentVersions(Contract):
+    """Everything on the auditor side whose change could change the verdict (principle 5)."""
+
+    auditor: Version
+    policy_pack: Version = Field(description="Policy pack id@version, e.g. 'loan_basic@1.0.0'.")
+    verifier: Version
+    confidence: Version
+    extractor: Version | None = None
+    risk_model: Version | None = None
+    llm: str | None = Field(default=None, description="Model id + prompt version, if used.")
+
+
+class RunInfo(Contract):
+    """Non-deterministic run metadata. Excluded when comparing replays (ADR-010)."""
+
+    run_id: RunId
+    started_at: AwareDatetime
+    finished_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def _ordered(self) -> RunInfo:
+        if self.finished_at < self.started_at:
+            raise ValueError("run finished before it started")
+        return self
+
+
+class EdgeRelation(StrEnum):
+    # agent side (untrusted; may dangle into unresolved_refs)
+    ASSERTS = "asserts"  # proposal -> agent claim
+    REFERENCES = "references"  # proposal -> evidence (evidence_refs)
+    CALLED = "called"  # proposal -> tool call
+    PRODUCED = "produced"  # tool call -> source
+    CITES = "cites"  # proposal / verdict -> any node (rationale citation)
+    # provenance
+    EXCERPT_OF = "excerpt_of"  # evidence -> source
+    SUPPORTED_BY = "supported_by"  # claim -> evidence
+    DERIVED_FROM = "derived_from"  # claim -> claim
+    # auditor findings
+    VERIFIES = "verifies"  # verification -> agent claim
+    COMPARED_WITH = "compared_with"  # verification -> observation
+    CHECKED = "checked"  # verification -> evidence
+    EVALUATES = "evaluates"  # policy result -> rule
+    USES = "uses"  # policy result / prediction -> claim
+    INVOLVES = "involves"  # conflict -> claim
+    RESOLVED_TO = "resolved_to"  # conflict -> claim
+    REQUIRED_BY = "required_by"  # missing info -> rule
+    STEP_INPUT = "step_input"  # step -> any node
+    STEP_OUTPUT = "step_output"  # step -> any node
+    JUDGES = "judges"  # verdict -> proposal
+    BLOCKED_BY = "blocked_by"  # verdict -> blocker subject node
+    WEIGHED = "weighed"  # verdict -> node a confidence component refers to
+
+
+class Edge(NamedTuple):
+    source: str
+    target: str
+    relation: EdgeRelation
+
+
+def compute_input_fingerprint(proposal_hash: str, sources: tuple[Source, ...]) -> str:
+    """Hash identifying *what the auditor was given*. Same inputs -> same fingerprint."""
+    payload = {
+        "proposal": proposal_hash,
+        "sources": sorted([s.id, s.content_hash] for s in sources),
+    }
+    return content_hash(canonical_json(payload))
+
+
+#: Blocker codes whose subject is a node of the graph (and becomes a BLOCKED_BY edge).
+_NODE_BLOCKERS = frozenset(BlockerCode) - {
+    BlockerCode.LOW_CONFIDENCE,
+    BlockerCode.UNRESOLVED_REFERENCE,
+}
+_EFFECT_BLOCKER = {
+    RuleEffect.DENY: BlockerCode.POLICY_DENY,
+    RuleEffect.ESCALATE: BlockerCode.POLICY_ESCALATE,
+}
+
+
+class AuditTrace(Contract):
+    schema_version: Literal["1.0"] = Field(
+        description=f"Contract version (currently {SCHEMA_VERSION}); required in stored traces."
+    )
+    trace_id: TraceId
+    proposal_hash: ContentHash = Field(description="DecisionProposal.content_hash() of `proposal`.")
+    input_fingerprint: ContentHash = Field(description="Proposal hash + resolved source hashes.")
+    component_versions: ComponentVersions
+    run: RunInfo
+
+    proposal: DecisionProposal = Field(description="Exactly as submitted by the agent.")
+    unresolved_refs: tuple[GraphNodeId, ...] = Field(
+        default=(),
+        description="IDs the agent referenced that the auditor could not resolve in this case.",
+    )
+
+    sources: tuple[Source, ...] = ()
+    evidence: tuple[Evidence, ...] = ()
+    observations: tuple[Claim, ...] = Field(
+        default=(), description="Claims the auditor read from evidence itself ('obs_' ids)."
+    )
+    verifications: tuple[ClaimVerification, ...] = ()
+    policy_rules: tuple[PolicyRule, ...] = Field(
+        default=(), description="Snapshot of the rules exactly as evaluated."
+    )
+    policy_results: tuple[PolicyResult, ...] = ()
+    conflicts: tuple[Conflict, ...] = ()
+    missing_info: tuple[MissingInfo, ...] = ()
+    prediction: Prediction | None = None
+    steps: tuple[AuditStep, ...] = Field(min_length=1)
+    verdict: Verdict
+
+    # ------------------------------------------------------------------ graph views
+
+    @property
+    def case_id(self) -> str:
+        return self.proposal.task.case_id
+
+    def _iter_nodes(self) -> Iterator[tuple[str, BaseModel]]:
+        p = self.proposal
+        yield p.id, p
+        yield from ((c.id, c) for c in p.claims)
+        yield from ((t.id, t) for t in p.tool_calls)
+        for group in (
+            self.sources,
+            self.evidence,
+            self.observations,
+            self.verifications,
+            self.policy_rules,
+            self.policy_results,
+            self.conflicts,
+            self.missing_info,
+            self.steps,
+        ):
+            yield from ((n.id, n) for n in group)
+        if self.prediction is not None:
+            yield self.prediction.id, self.prediction
+        yield self.verdict.id, self.verdict
+
+    def nodes(self) -> dict[str, BaseModel]:
+        """All evidence-graph nodes keyed by ID (first wins if duplicated)."""
+        out: dict[str, BaseModel] = {}
+        for nid, node in self._iter_nodes():
+            out.setdefault(nid, node)
+        return out
+
+    def references(self) -> tuple[Edge, ...]:
+        """Every node -> node reference: the single definition of the graph's edges."""
+        r = EdgeRelation
+        p = self.proposal
+        edges = [Edge(p.id, c.id, r.ASSERTS) for c in p.claims]
+        edges += [Edge(p.id, e, r.REFERENCES) for e in p.evidence_refs]
+        edges += [Edge(p.id, t.id, r.CALLED) for t in p.tool_calls]
+        edges += [Edge(p.id, x, r.CITES) for x in p.rationale.cited_ids]
+        for t in p.tool_calls:
+            edges += [Edge(t.id, s, r.PRODUCED) for s in t.result_source_ids]
+        edges += [Edge(e.id, e.provenance.source_id, r.EXCERPT_OF) for e in self.evidence]
+        for c in (*p.claims, *self.observations):
+            edges += [Edge(c.id, e, r.SUPPORTED_BY) for e in c.evidence_ids]
+            edges += [Edge(c.id, d, r.DERIVED_FROM) for d in c.derived_from]
+        for v in self.verifications:
+            edges.append(Edge(v.id, v.claim_id, r.VERIFIES))
+            edges += [Edge(v.id, o, r.COMPARED_WITH) for o in v.observation_ids]
+            edges += [Edge(v.id, e, r.CHECKED) for e in v.checked_evidence_ids]
+        for pr in self.policy_results:
+            edges.append(Edge(pr.id, pr.rule_id, r.EVALUATES))
+            edges += [Edge(pr.id, c, r.USES) for c in pr.claim_ids]
+        for cf in self.conflicts:
+            edges += [Edge(cf.id, c, r.INVOLVES) for c in cf.claim_ids]
+            if cf.resolution:
+                edges.append(Edge(cf.id, cf.resolution.chosen_claim_id, r.RESOLVED_TO))
+        for m in self.missing_info:
+            edges += [Edge(m.id, rule, r.REQUIRED_BY) for rule in m.required_by]
+        if self.prediction is not None:
+            pred = self.prediction
+            edges += [Edge(pred.id, c, r.USES) for c in pred.input_claim_ids]
+        for s in self.steps:
+            edges += [Edge(s.id, x, r.STEP_INPUT) for x in s.inputs]
+            edges += [Edge(s.id, x, r.STEP_OUTPUT) for x in s.outputs]
+        vd = self.verdict
+        edges.append(Edge(vd.id, vd.proposal_id, r.JUDGES))
+        edges += [
+            Edge(vd.id, b.subject, r.BLOCKED_BY)
+            for b in vd.blockers
+            if b.code in _NODE_BLOCKERS and b.subject is not None
+        ]
+        edges += [Edge(vd.id, x, r.CITES) for x in vd.rationale.cited_ids]
+        for comp in vd.confidence.components:
+            edges += [Edge(vd.id, x, r.WEIGHED) for x in comp.refs]
+        return tuple(edges)
+
+    # ------------------------------------------------------------------ audit helpers
+
+    def verification_of(self, claim_id: str) -> ClaimVerification | None:
+        return next((v for v in self.verifications if v.claim_id == claim_id), None)
+
+    def usable_claim_ids(self) -> set[str]:
+        """Claims the auditor may act on: its own observations + SUPPORTED agent claims."""
+        supported = {
+            v.claim_id for v in self.verifications if v.status is VerificationStatus.SUPPORTED
+        }
+        return {o.id for o in self.observations} | supported
+
+    def compute_blockers(self) -> tuple[Blocker, ...]:
+        """Reasons the proposal cannot be approved, derived from the graph alone."""
+        out: list[Blocker] = []
+        for pr in self.policy_results:
+            if pr.effect in _EFFECT_BLOCKER:
+                out.append(Blocker(code=_EFFECT_BLOCKER[pr.effect], subject=pr.id))
+        out += [
+            Blocker(code=BlockerCode.UNRESOLVED_CONFLICT, subject=c.id)
+            for c in self.conflicts
+            if not c.resolved
+        ]
+        out += [
+            Blocker(code=BlockerCode.BLOCKING_MISSING_INFO, subject=m.id)
+            for m in self.missing_info
+            if m.impact is MissingImpact.BLOCKING
+        ]
+        out += [
+            Blocker(code=BlockerCode.CLAIM_CONTRADICTED, subject=v.id)
+            for v in self.verifications
+            if v.status is VerificationStatus.CONTRADICTED
+        ]
+        out += [
+            Blocker(code=BlockerCode.UNRESOLVED_REFERENCE, subject=ref)
+            for ref in self.unresolved_refs
+        ]
+        if self.verdict.confidence.below_threshold:
+            out.append(Blocker(code=BlockerCode.LOW_CONFIDENCE, subject=None))
+        return tuple(out)
+
+    def replay_view(self) -> dict:
+        """The trace minus run metadata: two replays of one case must compare equal here."""
+        return self.model_dump(mode="json", exclude={"run"})
+
+    # ------------------------------------------------------------------ validation
+
+    @model_validator(mode="after")
+    def _validate_trace(self) -> AuditTrace:
+        errors = self._integrity_errors()
+        if errors:
+            raise ValueError("trace integrity errors:\n  - " + "\n  - ".join(errors))
+        return self
+
+    def _integrity_errors(self) -> list[str]:
+        errors: list[str] = []
+        seen: set[str] = set()
+        for nid, _ in self._iter_nodes():
+            if nid in seen:
+                errors.append(f"duplicate id {nid}")
+            seen.add(nid)
+        nodes = self.nodes()
+
+        expected_hash = self.proposal.content_hash()
+        if self.proposal_hash != expected_hash:
+            errors.append(f"proposal_hash mismatch (expected {expected_hash})")
+        expected_fp = compute_input_fingerprint(self.proposal_hash, self.sources)
+        if self.input_fingerprint != expected_fp:
+            errors.append(f"input_fingerprint mismatch (expected {expected_fp})")
+        errors += [
+            f"source {s.id} belongs to case {s.case_id}, not {self.case_id}"
+            for s in self.sources
+            if s.case_id is not None and s.case_id != self.case_id
+        ]
+
+        errors += self._reference_errors(nodes)
+        errors += [
+            f"observation {o.id}: observations must use the 'obs_' prefix"
+            for o in self.observations
+            if o.author is not IdPrefix.OBSERVATION
+        ]
+        errors += [
+            f"observation {c} is part of a derivation cycle"
+            for c in derivation_cycles(self.observations)
+        ]
+        errors += self._verification_errors(nodes)
+        errors += self._usage_errors(nodes)
+        errors += self._policy_errors(nodes)
+        errors += self._step_errors(nodes)
+        errors += self._verdict_errors()
+        return errors
+
+    def _reference_errors(self, nodes: dict[str, BaseModel]) -> list[str]:
+        errors: list[str] = []
+        dangling_agent_refs: set[str] = set()
+        for edge in self.references():
+            if edge.target in nodes:
+                continue
+            if kind_of(edge.source) in AGENT_PREFIXES:
+                dangling_agent_refs.add(edge.target)
+            else:
+                errors.append(f"{edge.source} --{edge.relation}--> {edge.target}: unknown id")
+        listed = set(self.unresolved_refs)
+        if len(listed) != len(self.unresolved_refs):
+            errors.append("unresolved_refs lists an id twice")
+        errors += [
+            f"agent reference {ref} does not resolve and is not in unresolved_refs"
+            for ref in sorted(dangling_agent_refs - listed)
+        ]
+        errors += [
+            f"unresolved_refs lists {ref}, but nothing the agent cites is unresolved there"
+            for ref in sorted(listed - dangling_agent_refs)
+        ]
+        for comp in self.verdict.confidence.components:
+            if len(set(comp.refs)) != len(comp.refs):
+                errors.append(f"confidence component '{comp.name}' lists a ref twice")
+        return errors
+
+    def _verification_errors(self, nodes: dict[str, BaseModel]) -> list[str]:
+        errors: list[str] = []
+        per_claim: dict[str, int] = {}
+        claims = {c.id: c for c in self.proposal.claims}
+        observations = {o.id: o for o in self.observations}
+        for v in self.verifications:
+            per_claim[v.claim_id] = per_claim.get(v.claim_id, 0) + 1
+            claim = claims.get(v.claim_id)
+            if claim is None:
+                continue  # reported as a dangling reference
+            resolvable = {e for e in claim.evidence_ids if e in nodes}
+            if set(v.checked_evidence_ids) != resolvable:
+                errors.append(
+                    f"{v.id}: must check exactly the claim's resolvable citations "
+                    f"{sorted(resolvable)}, checked {sorted(v.checked_evidence_ids)}"
+                )
+            ungrounded = not claim.is_derived and not resolvable
+            if ungrounded != (v.status is VerificationStatus.UNGROUNDED):
+                errors.append(
+                    f"{v.id}: status {v.status} but claim {claim.id} "
+                    f"{'has no' if ungrounded else 'has'} resolvable grounding"
+                )
+            for oid in v.observation_ids:
+                obs = observations.get(oid)
+                if obs is None:
+                    continue  # reported as a dangling reference
+                if obs.field != claim.field:
+                    errors.append(f"{v.id}: compares {claim.field} with {oid} about {obs.field}")
+                if obs.evidence_ids and not set(obs.evidence_ids) & resolvable:
+                    errors.append(f"{v.id}: {oid} is not read from evidence the claim cites")
+        for cid in claims:
+            n = per_claim.get(cid, 0)
+            if n != 1:
+                errors.append(f"agent claim {cid} has {n} verifications; it needs exactly 1")
+        return errors
+
+    def _usage_errors(self, nodes: dict[str, BaseModel]) -> list[str]:
+        usable = self.usable_claim_ids()
+        uses: list[tuple[str, str]] = [
+            (pr.id, c) for pr in self.policy_results for c in pr.claim_ids
+        ]
+        if self.prediction is not None:
+            uses += [(self.prediction.id, c) for c in self.prediction.input_claim_ids]
+        uses += [(cf.id, cf.resolution.chosen_claim_id) for cf in self.conflicts if cf.resolution]
+        errors = [
+            f"{user} relies on {cid}, which is neither an observation nor a SUPPORTED agent claim"
+            for user, cid in uses
+            if cid in nodes and cid not in usable
+        ]
+        for cf in self.conflicts:
+            for cid in cf.claim_ids:
+                claim = nodes.get(cid)
+                if isinstance(claim, Claim) and claim.field not in cf.fields:
+                    errors.append(f"{cf.id}: claim {cid} is about {claim.field}, not {cf.fields}")
+        return errors
+
+    def _policy_errors(self, nodes: dict[str, BaseModel]) -> list[str]:
+        errors: list[str] = []
+        rules = {r.id: r for r in self.policy_rules}
+        per_rule: dict[str, int] = {}
+        for pr in self.policy_results:
+            per_rule[pr.rule_id] = per_rule.get(pr.rule_id, 0) + 1
+            rule = rules.get(pr.rule_id)
+            if rule is None:
+                continue  # reported as a dangling reference
+            if pr.rule_version != rule.version:
+                errors.append(f"{pr.id}: rule_version {pr.rule_version} != snapshot {rule.version}")
+            expected = {
+                PolicyStatus.PASS: None,
+                PolicyStatus.FAIL: rule.on_fail,
+                PolicyStatus.NOT_EVALUABLE: rule.on_missing,
+            }[pr.status]
+            if pr.effect != expected:
+                errors.append(
+                    f"{pr.id}: effect {pr.effect} but rule {rule.id} prescribes {expected}"
+                )
+            fields = {n.field for c in pr.claim_ids if isinstance(n := nodes.get(c), Claim)}
+            if pr.claim_ids and rule.field not in fields:
+                errors.append(f"{pr.id}: none of its claims is about rule field {rule.field}")
+        errors += [
+            f"rule {rid} has {per_rule.get(rid, 0)} results; every snapshotted rule needs exactly 1"
+            for rid in rules
+            if per_rule.get(rid, 0) != 1
+        ]
+        return errors
+
+    def _step_errors(self, nodes: dict[str, BaseModel]) -> list[str]:
+        errors: list[str] = []
+        order = {s.id: s.order for s in self.steps}
+        if len(set(order.values())) != len(self.steps):
+            errors.append("audit step orders must be unique")
+        produced: dict[str, int] = {}
+        for s in self.steps:
+            for ref in (*s.inputs, *s.outputs):
+                if ref in order and order[ref] >= s.order:
+                    errors.append(f"{s.id} references {ref}, which is not an earlier step")
+            for out in s.outputs:
+                kind = kind_of(out)
+                if kind not in AUDITOR_PREFIXES | STORE_PREFIXES or kind is IdPrefix.STEP:
+                    errors.append(f"{s.id} outputs {out}; steps produce findings, not '{kind}'")
+                produced[out] = produced.get(out, 0) + 1
+        for nid in nodes:
+            kind = kind_of(nid)
+            if kind in AUDITOR_PREFIXES and kind is not IdPrefix.STEP and produced.get(nid) != 1:
+                errors.append(
+                    f"{nid} must be output by exactly one step, got {produced.get(nid, 0)}"
+                )
+        decide = [s for s in self.steps if s.kind is StepKind.DECIDE]
+        if len(decide) != 1:
+            errors.append(f"expected exactly 1 decide step, found {len(decide)}")
+        else:
+            if decide[0].order != max(order.values()):
+                errors.append("the decide step must be the last step")
+            if self.verdict.id not in decide[0].outputs:
+                errors.append("the decide step must output the verdict")
+        return errors
+
+    def _verdict_errors(self) -> list[str]:
+        errors: list[str] = []
+        vd, p = self.verdict, self.proposal
+        if vd.proposal_id != p.id:
+            errors.append(f"verdict judges {vd.proposal_id}, but the trace holds {p.id}")
+        if vd.proposed_decision is not p.proposed_decision:
+            errors.append("verdict.proposed_decision does not match the proposal")
+        expected = {b.key for b in self.compute_blockers()}
+        actual = {b.key for b in vd.blockers}
+        errors += [f"verdict misses blocker {k}" for k in sorted(expected - actual, key=str)]
+        errors += [
+            f"verdict lists unfounded blocker {k}" for k in sorted(actual - expected, key=str)
+        ]
+        return errors

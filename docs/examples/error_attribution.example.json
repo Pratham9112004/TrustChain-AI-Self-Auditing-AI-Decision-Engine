@@ -1,0 +1,30 @@
+{
+  "id": "ea_app_2026_0042",
+  "trace_id": "trc_app_2026_0042_a1",
+  "outcome_id": "out_app_2026_0042",
+  "proposal_correctness": "false_approve",
+  "verdict_correctness": "escalated",
+  "causes": [
+    {
+      "node_id": "src_paystub_2026_10",
+      "category": "source_unreliable",
+      "weight": 0.5,
+      "explanation": "The paystub overstated income: revealed income was 68,000, not 96,000."
+    },
+    {
+      "node_id": "clm_employment",
+      "category": "agent_misreported_evidence",
+      "weight": 0.2,
+      "explanation": "Asserted full-time employment citing an employer letter that does not exist; revealed status was part-time."
+    },
+    {
+      "node_id": "prop_underwriter_0042",
+      "category": "agent_reasoning_error",
+      "weight": 0.3,
+      "explanation": "Proposed approval without consulting the bank statement in the case file, which contradicted the paystub."
+    }
+  ],
+  "method": "manual_example",
+  "method_version": "1.0.0",
+  "created_at": "2027-11-15T01:00:00Z"
+}

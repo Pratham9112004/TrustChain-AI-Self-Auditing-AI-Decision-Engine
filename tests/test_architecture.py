@@ -1,0 +1,91 @@
+"""Repository layout and package dependency rules (ADR-001, ADR-002).
+
+The rules are checked on the source (AST), so they hold even for code no test imports.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+INTERNAL = {"core", "plugins", "sdk", "api", "simulator", "demos", "tests"}
+
+#: What each package may import from the project (prefix match on dotted module names).
+ALLOWED: dict[str, set[str]] = {
+    # The auditor core is domain-agnostic and knows nothing about agents or ground truth.
+    "core": {"core"},
+    # Domain plugins build on the core.
+    "plugins": {"core", "plugins"},
+    # The agent-side SDK sees only the public contracts, never auditor internals.
+    "sdk": {"core.contracts", "sdk"},
+    # The service wires core and plugins together.
+    "api": {"core", "plugins", "api"},
+    # The simulator emits contract objects; nothing may import it (it holds ground truth).
+    "simulator": {"core.contracts", "simulator"},
+}
+
+
+def internal_imports(source: str) -> list[str]:
+    """Absolute project modules imported by ``source`` (relative imports stay in-package)."""
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            found.append(node.module)
+    return [m for m in found if m.split(".")[0] in INTERNAL]
+
+
+def violations(package: str, source: str) -> list[str]:
+    allowed = ALLOWED[package]
+    return [
+        m
+        for m in internal_imports(source)
+        if not any(m == a or m.startswith(a + ".") for a in allowed)
+    ]
+
+
+@pytest.mark.parametrize("package", sorted(ALLOWED))
+def test_package_dependency_rules(package):
+    problems = [
+        f"{path.relative_to(ROOT)} imports {m}"
+        for path in sorted((ROOT / package).rglob("*.py"))
+        for m in violations(package, path.read_text(encoding="utf-8"))
+    ]
+    assert not problems, "\n".join(problems)
+
+
+def test_checker_catches_violations():
+    src = "import simulator.truth\nfrom core.engine import x\nfrom core.contracts import y\n"
+    assert violations("sdk", src) == ["simulator.truth", "core.engine"]
+    assert violations("core", "from plugins.loan import rules") == ["plugins.loan"]
+    assert violations("core", "from . import sibling\nimport json") == []
+    assert violations("api", "from core.contracts import AuditTrace") == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "core/contracts",
+        "plugins/policy_packs",
+        "plugins/adapters",
+        "sdk",
+        "api",
+        "demos",
+        "simulator",
+        "frontend",
+        "docs/ARCHITECTURE.md",
+        "docs/DECISIONS.md",
+        "docs/schemas/audit_trace.schema.json",
+        "docs/examples/audit_trace.example.json",
+        "Makefile",
+        "pyproject.toml",
+        ".github/workflows/ci.yml",
+    ],
+)
+def test_repository_layout(path):
+    assert (ROOT / path).exists(), f"missing {path}"

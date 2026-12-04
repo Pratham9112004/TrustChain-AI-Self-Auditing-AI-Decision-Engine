@@ -1,0 +1,13 @@
+{
+  "id": "out_app_2026_0042",
+  "trace_id": "trc_app_2026_0042_a1",
+  "case_id": "APP-2026-0042",
+  "observed_at": "2027-11-15T00:00:00Z",
+  "target": "loan.default_12m",
+  "actual": true,
+  "revealed_facts": {
+    "applicant.annual_income": 68000,
+    "applicant.employment_status": "part_time"
+  },
+  "reported_by": "simulator"
+}

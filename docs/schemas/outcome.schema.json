@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trustchain.local/schemas/Outcome.json",
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "pattern": "^out_[a-z0-9][a-z0-9_.-]{0,63}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "trace_id": {
+      "pattern": "^trc_[a-z0-9][a-z0-9_.-]{0,63}$",
+      "title": "Trace Id",
+      "type": "string"
+    },
+    "case_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+      "title": "Case Id",
+      "type": "string"
+    },
+    "observed_at": {
+      "format": "date-time",
+      "title": "Observed At",
+      "type": "string"
+    },
+    "target": {
+      "description": "Same target as the trace's Prediction, if any.",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "title": "Target",
+      "type": "string"
+    },
+    "actual": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Observed value of the target, e.g. true = defaulted.",
+      "title": "Actual"
+    },
+    "revealed_facts": {
+      "description": "Ground-truth field values revealed after the fact (may be partial).",
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "propertyNames": {
+        "maxLength": 128
+      },
+      "title": "Revealed Facts",
+      "type": "object"
+    },
+    "reported_by": {
+      "description": "Who reported the outcome, e.g. 'simulator'.",
+      "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+      "title": "Reported By",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "trace_id",
+    "case_id",
+    "observed_at",
+    "target",
+    "actual",
+    "reported_by"
+  ],
+  "title": "Outcome",
+  "type": "object"
+}
