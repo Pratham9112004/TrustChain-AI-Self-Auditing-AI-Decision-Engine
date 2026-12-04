@@ -1,4 +1,15 @@
-"""Agent-side SDK for building and submitting DecisionProposals. Not built yet.
+"""Agent-side SDK. Imports only ``core.contracts``, never auditor internals (ADR-001)."""
 
-May import only core.contracts: an agent never gets access to the auditor's internals.
-"""
+from __future__ import annotations
+
+from sdk.decorator import AuditMismatchError, audited
+from sdk.transport import Auditor, AuditRequestError, HttpAuditor, InProcessAuditor
+
+__all__ = [
+    "AuditMismatchError",
+    "AuditRequestError",
+    "Auditor",
+    "HttpAuditor",
+    "InProcessAuditor",
+    "audited",
+]

@@ -1,0 +1,165 @@
+"""REST API: POST /audit, GET /health, error handling."""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+
+import jsonschema
+import pytest
+from fastapi.testclient import TestClient
+
+from api.app import app as default_app
+from api.app import create_app
+from core.contracts import AuditedDecision
+from core.engine import AuditPipeline, StageOutput
+from core.engine.stages import StubClaimVerifier, default_stages
+from tests.engine.builders import claim, fixed_clock, pipeline, proposal, standard_store
+
+SCHEMAS = Path(__file__).resolve().parents[2] / "docs" / "schemas"
+
+
+def body(p) -> dict:
+    return json.loads(p.model_dump_json())
+
+
+@pytest.fixture
+def client():
+    with TestClient(create_app(pipeline())) as c:
+        yield c
+
+
+def test_health(client):
+    r = client.get("/health")
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
+    assert r.json()["auditor"].startswith("0.1.0+")
+
+
+def test_audit_returns_an_audited_decision_for_an_escalation(client):
+    p = proposal([claim("clm_a", "ev_1"), claim("clm_b", "ev_nope", field="x.owner")])
+    r = client.post("/audit", json=body(p))
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/json"
+    result = AuditedDecision.model_validate_json(r.content)
+    assert result.decision.value == "escalate_to_human"
+    assert result.trace.unresolved_refs == ("ev_nope",)
+    schema = json.loads((SCHEMAS / "audited_decision.schema.json").read_text(encoding="utf-8"))
+    jsonschema.validate(r.json(), schema, cls=jsonschema.Draft202012Validator)
+
+
+def test_audit_returns_the_same_trace_as_the_engine(client):
+    p = proposal([claim("clm_a", "ev_1")])
+    over_http = AuditedDecision.model_validate_json(client.post("/audit", json=body(p)).content)
+    direct = pipeline().audit(p)
+    assert over_http.trace.replay_view() == direct.trace.replay_view()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"id": "prop_1"},  # missing fields
+        "not even an object",
+    ],
+)
+def test_malformed_requests_get_422(client, payload):
+    assert client.post("/audit", json=payload).status_code == 422
+
+
+def test_ill_formed_proposals_get_422_with_the_reason(client):
+    p = body(proposal([claim("clm_a", "ev_1")]))
+    p["claims"].append(p["claims"][0])  # duplicate claim id
+    r = client.post("/audit", json=p)
+    assert r.status_code == 422
+    assert "duplicate ids" in json.dumps(r.json())
+
+
+def test_an_internal_audit_failure_is_a_500_without_internals(caplog):
+    class ForgetfulVerifier(StubClaimVerifier):
+        def run(self, ctx):
+            return StageOutput(summary="forgot", updates={"verifications": ()})
+
+    stages = default_stages()
+    stages[1] = ForgetfulVerifier()
+    broken = AuditPipeline(stages, standard_store(), clock=fixed_clock)
+    with caplog.at_level(logging.ERROR, logger="api.app"), TestClient(create_app(broken)) as c:
+        r = c.post("/audit", json=body(proposal([claim("clm_a", "ev_1")])))
+    assert r.status_code == 500
+    assert r.json() == {"detail": "audit failed"}
+    assert "audit of prop_1 failed" in caplog.text
+
+
+def test_module_level_app_runs_with_an_empty_store():
+    with TestClient(default_app) as c:
+        r = c.post("/audit", json=body(proposal([claim("clm_a", "ev_1")])))
+    assert r.status_code == 200
+    assert r.json()["trace"]["unresolved_refs"] == ["ev_1"]
+
+
+def test_openapi_documents_the_audit_endpoint(client):
+    spec = client.get("/openapi.json").json()
+    assert "/audit" in spec["paths"]
+    assert "AuditedDecision" in json.dumps(spec["paths"]["/audit"])
+
+
+# ---------------------------------------------------------------------- request edge cases
+
+
+def test_unknown_fields_are_rejected(client):
+    payload = body(proposal())
+    payload["priority"] = "high"  # contracts are closed (extra="forbid")
+    assert client.post("/audit", json=payload).status_code == 422
+
+
+def test_naive_timestamps_are_rejected(client):
+    payload = body(proposal())
+    payload["submitted_at"] = "2026-12-01T09:00:00"  # no timezone
+    assert client.post("/audit", json=payload).status_code == 422
+
+
+def test_invalid_json_is_rejected(client):
+    r = client.post("/audit", content=b"{not json", headers={"content-type": "application/json"})
+    assert r.status_code == 422
+
+
+def test_wrong_id_prefix_is_rejected(client):
+    payload = body(proposal([claim("clm_a", "ev_1")]))
+    payload["claims"][0]["id"] = "obs_a"  # agents may not mint auditor observations
+    assert client.post("/audit", json=payload).status_code == 422
+
+
+def test_audit_only_accepts_post(client):
+    assert client.get("/audit").status_code == 405
+
+
+def test_unknown_routes_are_404(client):
+    assert client.get("/nope").status_code == 404
+
+
+# ---------------------------------------------------------------------- concurrency
+
+
+def test_concurrent_requests_get_their_own_audits():
+    """Many agents at once against a real server: no cross-talk, every trace valid."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from demos.phase1_skeleton import serve_in_thread
+    from sdk import HttpAuditor
+
+    proposals = [
+        proposal([claim("clm_a", "ev_1" if i % 2 else "ev_nope")], pid=f"prop_{i}")
+        for i in range(24)
+    ]
+    with serve_in_thread(create_app(pipeline())) as url:
+
+        def send(p):
+            with HttpAuditor(url) as auditor:
+                return p, auditor.audit(p)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(send, proposals))
+
+    for p, result in results:
+        assert result.trace.proposal_hash == p.content_hash()
+        assert result.trace.replay_view() == pipeline().audit(p).trace.replay_view()

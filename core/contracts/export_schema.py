@@ -14,6 +14,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from core.contracts.audited import AuditedDecision
 from core.contracts.feedback import ErrorAttribution, Outcome
 from core.contracts.proposal import DecisionProposal
 from core.contracts.trace import AuditTrace
@@ -22,6 +23,7 @@ SCHEMA_DIR = Path(__file__).resolve().parents[2] / "docs" / "schemas"
 
 EXPORTS: dict[str, type[BaseModel]] = {
     "audit_trace.schema.json": AuditTrace,
+    "audited_decision.schema.json": AuditedDecision,
     "decision_proposal.schema.json": DecisionProposal,
     "outcome.schema.json": Outcome,
     "error_attribution.schema.json": ErrorAttribution,

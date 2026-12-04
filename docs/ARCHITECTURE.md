@@ -1,9 +1,10 @@
 # TrustChain AI: Architecture
 
-> Status: **Phase 0: scaffold and contracts.** The data contracts, JSON Schemas, a
-> validated example trace and the repository skeleton exist. Every running component
-> below (API, auditor engine, plugins, simulator, UI) is the *planned* design.
-> Section 11 shows what exists today.
+> Status: **Phase 1: end-to-end skeleton.** The contracts, the staged auditor pipeline,
+> the `@audited` SDK decorator and `POST /audit` run end to end. Every stage except
+> reference resolution is still a stub, so every verdict is currently
+> `ESCALATE_TO_HUMAN`. Plugins, simulator and UI are the *planned* design. Section 11
+> shows what exists today.
 
 ## 1. What the system does
 
@@ -355,7 +356,9 @@ document that drove each finding, and see which party asserted what.
 
 The auditor **gates** the agent's decision; it does not redo the task (ADR-007).
 
-**Blockers** are computed from the graph by `AuditTrace.compute_blockers()`:
+**Blockers** are computed from the findings by `compute_blockers()` (in
+`core/contracts/verdict.py`). The engine's decide stage calls it to build the verdict, and
+`AuditTrace.compute_blockers()` calls it to check one, so the two can't drift:
 
 | Blocker | Raised by |
 |---|---|
@@ -433,17 +436,36 @@ cross-references, so full validation needs the Python models:
 
 ```
 core/contracts/      ✅ Phase 0: Pydantic contracts, ID scheme, hashing, schema export
-core/…               ⏳ auditor engine (resolve, observe, verify, conflicts, policy, confidence, decide)
+                        Phase 1: AuditedDecision, shared compute_blockers(), external_refs()
+core/engine/         ✅ Phase 1: staged pipeline, AuditContext, case-scoped evidence store
+core/engine/stages/  ⏳ reference resolution is real; verify, conflicts, policy,
+                        completeness, confidence and decide are stubs; observe and predict
+                        are not in the pipeline yet
 plugins/policy_packs ⏳ declarative rule sets per task kind
 plugins/adapters     ⏳ documents/APIs → Sources + Evidence
-sdk/                 ⏳ agent-side client (imports only core.contracts)
-api/                 ⏳ FastAPI service
-demos/               ⏳ end-to-end demo scripts
+sdk/                 ✅ Phase 1: @audited, InProcessAuditor, HttpAuditor (imports only core.contracts)
+api/                 ✅ Phase 1: FastAPI app, POST /audit, GET /health (no trace store yet)
+demos/               ✅ Phase 1: throwaway mock agent + skeleton demo (SDK and REST)
 simulator/           ⏳ synthetic world with hidden ground truth
 frontend/            ⏳ trace and evidence-graph viewer
 docs/                ✅ this file, DECISIONS.md, schemas/, examples/
-tests/               ✅ contract tests, schema drift, layout and dependency rules
+tests/               ✅ contracts, engine, sdk, api, acceptance, layout and dependency rules
 ```
+
+### The pipeline (ADR-013)
+
+```mermaid
+flowchart LR
+    P["DecisionProposal"] --> R["resolve references<br/>(real)"]
+    R --> V["verify claims<br/>(stub)"] --> C["conflicts<br/>(stub)"] --> PO["policy<br/>(stub)"]
+    PO --> M["missing info<br/>(stub)"] --> CO["confidence<br/>(stub: 0.0)"] --> D["decide<br/>(stub rule)"]
+    D --> T["trace assembler<br/>(validates)"] --> AD["AuditedDecision"]
+```
+
+Every stage implements `run(AuditContext) -> StageOutput`. The pipeline checks the
+order and slot ownership when it is built, and records one `AuditStep` per stage from
+what the stage returned. The trace assembler records no step; building the `AuditTrace`
+runs every check in §8.
 
 Dependency direction (enforced by `tests/test_architecture.py`):
 `core → nothing internal`; `plugins → core`; `sdk → core.contracts`;

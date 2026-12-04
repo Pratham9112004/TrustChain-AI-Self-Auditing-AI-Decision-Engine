@@ -1,6 +1,7 @@
 """Public data contracts. Import from here, not from submodules."""
 
 from core.contracts.assessment import ConfidenceBreakdown, ConfidenceComponent, Prediction
+from core.contracts.audited import AuditedDecision
 from core.contracts.common import SCHEMA_VERSION, Contract, Decision
 from core.contracts.evidence import Claim, Evidence, ExtractionMethod, Provenance, Source
 from core.contracts.feedback import (
@@ -44,13 +45,14 @@ from core.contracts.trace import (
     StepKind,
     compute_input_fingerprint,
 )
-from core.contracts.verdict import Blocker, BlockerCode, Verdict
+from core.contracts.verdict import Blocker, BlockerCode, Verdict, compute_blockers
 
 __all__ = [
     "SCHEMA_VERSION",
     "AttributedCause",
     "AuditStep",
     "AuditTrace",
+    "AuditedDecision",
     "Blocker",
     "BlockerCode",
     "Claim",
@@ -95,6 +97,7 @@ __all__ = [
     "Verdict",
     "VerificationStatus",
     "canonical_json",
+    "compute_blockers",
     "compute_input_fingerprint",
     "content_hash",
     "kind_of",

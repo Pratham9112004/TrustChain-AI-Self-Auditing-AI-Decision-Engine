@@ -1,1 +1,1 @@
-"""FastAPI service: receives proposals, returns verdicts and traces. Not built yet."""
+"""FastAPI service: receives DecisionProposals, returns AuditedDecisions (see api.app)."""

@@ -1,0 +1,246 @@
+"""Each stage on its own, run against a hand-built AuditContext."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import timedelta
+
+import pytest
+
+from core.contracts import (
+    AuditStep,
+    BlockerCode,
+    ConfidenceBreakdown,
+    ConfidenceComponent,
+    Decision,
+    PolicyStatus,
+    RuleEffect,
+    StepKind,
+    ToolCall,
+    VerificationStatus,
+)
+from core.engine import StageContractError
+from core.engine.stages import (
+    ReferenceResolver,
+    StubClaimVerifier,
+    StubCompletenessChecker,
+    StubConfidence,
+    StubConflictDetector,
+    StubDecider,
+    StubPolicyEvaluator,
+    TraceAssembler,
+)
+from tests.engine.builders import T0, claim, context, evidence, proposal, rule
+
+
+def confident(threshold: float = 0.5) -> ConfidenceBreakdown:
+    return ConfidenceBreakdown(
+        overall=0.9,
+        method="test",
+        components=(ConfidenceComponent(name="t", value=0.9, weight=1.0, explanation="test"),),
+        escalation_threshold=threshold,
+    )
+
+
+def resolved_ctx(p, **kw):
+    """Context after the resolver stage has run."""
+    ctx = context(p, **kw)
+    return replace(ctx, **ReferenceResolver().run(ctx).updates)
+
+
+# ---------------------------------------------------------------------- resolve references
+
+
+def test_resolver_fetches_cited_evidence_with_its_source():
+    out = ReferenceResolver().run(context(proposal([claim("clm_a", "ev_1")])))
+    assert [e.id for e in out.updates["evidence"]] == ["ev_1"]
+    assert [s.id for s in out.updates["sources"]] == ["src_1"]
+    assert out.updates["unresolved_refs"] == ()
+    assert out.inputs == ("prop_1",)
+
+
+def test_resolver_lists_unknown_and_cross_case_refs_as_unresolved():
+    p = proposal([claim("clm_a", "ev_nope"), claim("clm_b", "ev_other")])
+    out = ReferenceResolver().run(context(p))
+    assert out.updates["unresolved_refs"] == ("ev_nope", "ev_other")
+    assert out.updates["evidence"] == out.updates["sources"] == ()
+    assert "2 agent reference(s) did not resolve" in out.summary
+
+
+def test_resolver_resolves_shared_records_and_tool_call_sources():
+    tc = ToolCall(id="tc_1", tool="lookup", called_at=T0, status="ok", result_source_ids=("src_1",))
+    p = proposal([claim("clm_r", "ev_shared", field="x.rate")], tool_calls=[tc])
+    out = ReferenceResolver().run(context(p))
+    assert [s.id for s in out.updates["sources"]] == ["src_1", "src_shared"]
+    assert [e.id for e in out.updates["evidence"]] == ["ev_shared"]
+
+
+def test_resolver_checks_cited_rules_against_the_policy_snapshot():
+    p = proposal(cites=["rule_max_x", "rule_unknown"])
+    out = ReferenceResolver().run(context(p, rules=[rule()]))
+    assert out.updates["unresolved_refs"] == ("rule_unknown",)
+
+
+def test_resolver_sorts_its_outputs_for_replay():
+    p = proposal([claim("clm_b", "ev_shared", field="x.rate"), claim("clm_a", "ev_1")])
+    out = ReferenceResolver().run(context(p))
+    assert [e.id for e in out.updates["evidence"]] == ["ev_1", "ev_shared"]
+
+
+def test_resolver_rejects_a_store_that_loses_provenance():
+    class BrokenStore:
+        def get_source(self, source_id, case_id):
+            return None
+
+        def get_evidence(self, evidence_id, case_id):
+            return evidence("ev_1")
+
+    p = proposal([claim("clm_a", "ev_1")])
+    with pytest.raises(StageContractError, match="without its source"):
+        ReferenceResolver().run(context(p, BrokenStore()))
+
+
+# ---------------------------------------------------------------------- verify claims
+
+
+def test_verifier_records_one_verification_per_claim_and_never_supports():
+    p = proposal(
+        [
+            claim("clm_cited", "ev_1"),
+            claim("clm_ghost", "ev_nope"),
+            claim("clm_sum", derived_from=("clm_cited",), derivation="sum_v1"),
+        ]
+    )
+    out = StubClaimVerifier().run(resolved_ctx(p))
+    by_claim = {v.claim_id: v for v in out.updates["verifications"]}
+    assert set(by_claim) == {"clm_cited", "clm_ghost", "clm_sum"}
+    assert by_claim["clm_cited"].status is VerificationStatus.INSUFFICIENT
+    assert by_claim["clm_cited"].checked_evidence_ids == ("ev_1",)
+    assert by_claim["clm_ghost"].status is VerificationStatus.UNGROUNDED
+    assert by_claim["clm_ghost"].checked_evidence_ids == ()
+    assert by_claim["clm_sum"].status is VerificationStatus.INSUFFICIENT
+    assert "Derived" in by_claim["clm_sum"].explanation
+    assert out.inputs == ("clm_cited", "ev_1", "clm_ghost", "clm_sum")
+
+
+def test_verifier_checks_only_the_citations_that_resolved():
+    p = proposal([claim("clm_a", "ev_1", "ev_nope")])
+    (v,) = StubClaimVerifier().run(resolved_ctx(p)).updates["verifications"]
+    assert v.status is VerificationStatus.INSUFFICIENT
+    assert v.checked_evidence_ids == ("ev_1",)
+
+
+def test_verification_ids_are_deterministic():
+    p = proposal([claim("clm_a", "ev_1")])
+    a = StubClaimVerifier().run(resolved_ctx(p)).updates["verifications"]
+    b = StubClaimVerifier().run(resolved_ctx(p)).updates["verifications"]
+    assert a == b
+    assert a[0].id.startswith("cv_")
+
+
+# ---------------------------------------------------------------------- conflicts, policy, missing
+
+
+def test_conflict_and_completeness_stubs_say_they_did_not_look():
+    ctx = context(proposal())
+    conflicts = StubConflictDetector().run(ctx)
+    missing = StubCompletenessChecker().run(ctx)
+    assert conflicts.updates == {"conflicts": ()}
+    assert missing.updates == {"missing_info": ()}
+    assert "not implemented" in conflicts.summary
+    assert "not implemented" in missing.summary
+
+
+def test_policy_stub_without_rules_records_nothing():
+    out = StubPolicyEvaluator().run(context(proposal()))
+    assert out.updates == {"policy_results": ()}
+
+
+def test_policy_stub_marks_every_rule_not_evaluable_with_its_on_missing_effect():
+    rules = [rule("rule_a"), rule("rule_b", on_missing="flag")]
+    out = StubPolicyEvaluator().run(context(proposal(), rules=rules))
+    results = out.updates["policy_results"]
+    assert [r.rule_id for r in results] == ["rule_a", "rule_b"]
+    assert all(r.status is PolicyStatus.NOT_EVALUABLE for r in results)
+    assert [r.effect for r in results] == [RuleEffect.ESCALATE, RuleEffect.FLAG]
+    assert out.inputs == ("rule_a", "rule_b")
+
+
+# ---------------------------------------------------------------------- confidence
+
+
+def test_confidence_stub_reports_zero_below_the_threshold():
+    c = StubConfidence().run(context(proposal())).updates["confidence"]
+    assert c.overall == 0.0
+    assert c.below_threshold
+    assert [comp.name for comp in c.components] == ["not_computed"]
+
+
+def test_confidence_threshold_is_configurable():
+    c = StubConfidence(escalation_threshold=0.8).run(context(proposal())).updates["confidence"]
+    assert c.escalation_threshold == 0.8
+
+
+# ---------------------------------------------------------------------- decide
+
+
+def test_decider_escalates_when_anything_blocks():
+    p = proposal([claim("clm_a", "ev_nope")])
+    ctx = context(p, confidence=confident(), unresolved_refs=("ev_nope",))
+    out = StubDecider().run(ctx)
+    v = out.updates["verdict"]
+    assert v.decision is Decision.ESCALATE_TO_HUMAN
+    assert [b.key for b in v.blockers] == [("unresolved_reference", "ev_nope")]
+    assert "unresolved_reference x1" in v.rationale.text
+    assert v.rationale.cited_ids == ()  # never cites an id that does not resolve
+
+
+def test_decider_escalates_on_low_confidence():
+    low = StubConfidence().run(context(proposal())).updates["confidence"]
+    ctx = context(proposal(), confidence=low)
+    v = StubDecider().run(ctx).updates["verdict"]
+    assert v.decision is Decision.ESCALATE_TO_HUMAN
+    assert [b.code for b in v.blockers] == [BlockerCode.LOW_CONFIDENCE]
+
+
+@pytest.mark.parametrize("proposed", ["approve", "deny"])
+def test_decider_keeps_the_proposed_decision_without_blockers(proposed):
+    ctx = context(proposal(decision=proposed), confidence=confident())
+    v = StubDecider().run(ctx).updates["verdict"]
+    assert v.decision is Decision(proposed)
+    assert v.blockers == ()
+    assert v.rationale.text.endswith("No blockers.")
+
+
+def test_decider_takes_every_finding_as_input():
+    p = proposal([claim("clm_a", "ev_1")])
+    ctx = resolved_ctx(p)
+    ctx = replace(ctx, **StubClaimVerifier().run(ctx).updates, confidence=confident())
+    out = StubDecider().run(ctx)
+    assert out.inputs == ("prop_1", ctx.verifications[0].id)
+
+
+def test_decider_needs_confidence():
+    with pytest.raises(StageContractError, match="confidence"):
+        StubDecider().run(context(proposal()))
+
+
+# ---------------------------------------------------------------------- trace
+
+
+def test_trace_assembler_needs_a_verdict():
+    with pytest.raises(StageContractError, match="verdict"):
+        TraceAssembler().run(context(proposal()))
+
+
+def test_trace_assembler_records_run_times_from_the_clock():
+    p = proposal()
+    ctx = context(p, confidence=confident())
+    later = T0 + timedelta(seconds=2)
+    ctx = replace(ctx, clock=lambda: later, **StubDecider().run(ctx).updates)
+    decide = AuditStep(
+        id="step_1", order=1, kind=StepKind.DECIDE, summary="d", outputs=(ctx.verdict.id,)
+    )
+    trace = TraceAssembler().run(replace(ctx, steps=(decide,))).updates["trace"]
+    assert (trace.run.started_at, trace.run.finished_at) == (T0, later)
+    assert trace.prediction is None

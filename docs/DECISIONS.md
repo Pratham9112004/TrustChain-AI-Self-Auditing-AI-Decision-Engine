@@ -196,3 +196,58 @@ floor; GitHub Actions on Python 3.11 and 3.13.
 (three tools where one does the job).
 **Consequences.** The Makefile is a thin alias layer. On Windows without `make`, run the
 `uv run …` lines directly.
+
+## ADR-013: The auditor is a staged pipeline with one stage interface
+
+**Context.** The audit has a fixed logical order: resolve references, verify claims,
+look for conflicts, evaluate policy, find missing information, assess confidence,
+decide, build the trace. Each step will be replaced by a real engine in later phases.
+The trace must record what was computed, not a story about it (principle 1).
+**Decision.** `core/engine/` runs an ordered list of stages behind one interface:
+`run(AuditContext) -> StageOutput` (new artifacts, the nodes consumed, a one-line
+summary). The `AuditContext` is immutable; the pipeline merges each output into a new
+context. The **pipeline**, not the stage, writes each `AuditStep`, taking its outputs
+from the artifacts the stage actually returned. The pipeline rejects, when it is built,
+a stage list that breaks `StepKind` order, lets two stages write the same slot, or
+doesn't end with the trace assembler. At run time it rejects a stage that returns a slot
+it didn't declare. Conflicts run before policy so that a resolved conflict can choose
+the value policy is evaluated on. Blockers come from one shared function,
+`compute_blockers()`, which the decide stage and `AuditTrace` both call. In Phase 1
+every stage except reference resolution is a stub that says so in its step summary.
+The stub confidence is 0.0, so no skeleton verdict can be APPROVE.
+**Rejected.** *A single `audit()` function:* no seams to replace or test one step, and
+the steps in the trace would be hand-written narration. *A mutable shared blackboard:*
+a stage could overwrite an earlier finding, and outputs couldn't be attributed to a
+step. *An event bus or plugin hooks:* the order is fixed by meaning, so dynamic dispatch
+only adds indirection. *A placeholder confidence of 1.0 in the skeleton:* it would
+approve unaudited proposals and present an invented number as a probability.
+**Consequences.** "Every finding is produced by exactly one step" holds by construction.
+Each stage declares a name and version; these feed `ComponentVersions` (the `auditor`
+version carries a fingerprint of all stage versions), so replays detect any stage
+change. A stage that produces an inconsistent artifact makes the audit fail when the
+trace is built, instead of emitting an invalid trace.
+
+## ADR-014: SDK transports, and AuditedDecision as the shared result
+
+**Context.** Python agents should be wrapped with a decorator; other agents call REST.
+The SDK may import only `core.contracts` (ADR-001), so it can't call the engine.
+**Decision.** `@audited(auditor)` wraps a synchronous agent function that returns a
+`DecisionProposal`, sends the proposal to an `Auditor` (anything with
+`audit(proposal) -> AuditedDecision`), and returns the result. There are two
+transports: `InProcessAuditor` wraps a callable the *integrator* injects (e.g.
+`AuditPipeline.audit`); `HttpAuditor` POSTs to `/audit`. The decorator checks that the
+returned trace's `proposal_hash` matches what it sent. `AuditedDecision` is a contract
+(`trace_id`, `decision`, `trace`; the top-level fields must match the trace), so REST
+and SDK return the same JSON-Schema'd type. Parsing it on the client re-runs every trace
+integrity check. `POST /audit` returns 200 for every verdict, 422 for a malformed
+proposal, and a bare 500 if the audit itself fails.
+**Rejected.** *A REST-only SDK:* every Python integration and test would need a running
+server. *Letting the SDK import the engine:* it breaks ADR-001; the agent side would
+see auditor internals. *Defining `AuditedDecision` in `sdk/`:* `api/` would then depend
+on `sdk/`.
+**Consequences.** The same decorated agent runs in-process or remotely by swapping the
+transport. The SDK uses `httpx2`, which Starlette's `TestClient` also uses, so tests
+inject a `TestClient` as the HTTP client. `opentelemetry-api` is capped below 1.46
+because FastAPI 0.165 still calls the `opentelemetry._logs` API that 1.46 deprecated and
+changed; lift the cap when FastAPI catches up. Async agent functions are not supported
+yet.

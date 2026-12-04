@@ -5,7 +5,12 @@ description = "TrustChain AI: an independent, self-auditing layer for AI agent d
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "fastapi>=0.115",
+    "httpx2>=2.0",
+    # FastAPI 0.165 still calls opentelemetry._logs, which 1.46 deprecated and changed.
+    "opentelemetry-api>=1.44,<1.46",
     "pydantic>=2.7,<3",
+    "uvicorn>=0.30",
 ]
 
 [dependency-groups]

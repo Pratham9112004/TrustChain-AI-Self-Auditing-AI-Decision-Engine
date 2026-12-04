@@ -14,13 +14,22 @@ the evidence graph, so the list is a byproduct of the audit, not a narrative.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from enum import StrEnum
 
 from pydantic import Field, model_validator
 
 from core.contracts.assessment import ConfidenceBreakdown
 from core.contracts.common import Contract, Decision
+from core.contracts.findings import (
+    ClaimVerification,
+    Conflict,
+    MissingImpact,
+    MissingInfo,
+    VerificationStatus,
+)
 from core.contracts.ids import GraphNodeId, ProposalId, VerdictId
+from core.contracts.policy import PolicyResult, RuleEffect
 from core.contracts.rationale import Rationale
 
 
@@ -54,6 +63,52 @@ class Blocker(Contract):
     @property
     def key(self) -> tuple[str, str | None]:
         return (self.code.value, self.subject)
+
+
+_EFFECT_BLOCKER = {
+    RuleEffect.DENY: BlockerCode.POLICY_DENY,
+    RuleEffect.ESCALATE: BlockerCode.POLICY_ESCALATE,
+}
+
+
+def compute_blockers(
+    *,
+    policy_results: Iterable[PolicyResult],
+    conflicts: Iterable[Conflict],
+    missing_info: Iterable[MissingInfo],
+    verifications: Iterable[ClaimVerification],
+    unresolved_refs: Iterable[str],
+    confidence: ConfidenceBreakdown,
+) -> tuple[Blocker, ...]:
+    """Reasons a proposal cannot be approved, derived from the audit's findings alone.
+
+    This is the single definition of the blocker rules. The auditor engine calls it to
+    build a verdict, and ``AuditTrace`` calls it to check one, so the two can't drift.
+    """
+    out = [
+        Blocker(code=_EFFECT_BLOCKER[pr.effect], subject=pr.id)
+        for pr in policy_results
+        if pr.effect in _EFFECT_BLOCKER
+    ]
+    out += [
+        Blocker(code=BlockerCode.UNRESOLVED_CONFLICT, subject=c.id)
+        for c in conflicts
+        if not c.resolved
+    ]
+    out += [
+        Blocker(code=BlockerCode.BLOCKING_MISSING_INFO, subject=m.id)
+        for m in missing_info
+        if m.impact is MissingImpact.BLOCKING
+    ]
+    out += [
+        Blocker(code=BlockerCode.CLAIM_CONTRADICTED, subject=v.id)
+        for v in verifications
+        if v.status is VerificationStatus.CONTRADICTED
+    ]
+    out += [Blocker(code=BlockerCode.UNRESOLVED_REFERENCE, subject=ref) for ref in unresolved_refs]
+    if confidence.below_threshold:
+        out.append(Blocker(code=BlockerCode.LOW_CONFIDENCE, subject=None))
+    return tuple(out)
 
 
 class Verdict(Contract):

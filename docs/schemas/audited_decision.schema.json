@@ -1,0 +1,1605 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trustchain.local/schemas/AuditedDecision.json",
+  "$defs": {
+    "AuditStep": {
+      "additionalProperties": false,
+      "description": "One step of the audit's reasoning path. Steps form a DAG via earlier-step refs.",
+      "properties": {
+        "id": {
+          "pattern": "^step_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "order": {
+          "minimum": 0,
+          "title": "Order",
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/StepKind"
+        },
+        "summary": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "inputs": {
+          "default": [],
+          "items": {
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Inputs",
+          "type": "array"
+        },
+        "outputs": {
+          "default": [],
+          "items": {
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Outputs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "order",
+        "kind",
+        "summary"
+      ],
+      "title": "AuditStep",
+      "type": "object"
+    },
+    "AuditTrace": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "1.0",
+          "description": "Contract version (currently 1.0); required in stored traces.",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "trace_id": {
+          "pattern": "^trc_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Trace Id",
+          "type": "string"
+        },
+        "proposal_hash": {
+          "description": "DecisionProposal.content_hash() of `proposal`.",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Proposal Hash",
+          "type": "string"
+        },
+        "input_fingerprint": {
+          "description": "Proposal hash + resolved source hashes.",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Input Fingerprint",
+          "type": "string"
+        },
+        "component_versions": {
+          "$ref": "#/$defs/ComponentVersions"
+        },
+        "run": {
+          "$ref": "#/$defs/RunInfo"
+        },
+        "proposal": {
+          "$ref": "#/$defs/DecisionProposal",
+          "description": "Exactly as submitted by the agent."
+        },
+        "unresolved_refs": {
+          "default": [],
+          "description": "IDs the agent referenced that the auditor could not resolve in this case.",
+          "items": {
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Unresolved Refs",
+          "type": "array"
+        },
+        "sources": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Source"
+          },
+          "title": "Sources",
+          "type": "array"
+        },
+        "evidence": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "observations": {
+          "default": [],
+          "description": "Claims the auditor read from evidence itself ('obs_' ids).",
+          "items": {
+            "$ref": "#/$defs/Claim"
+          },
+          "title": "Observations",
+          "type": "array"
+        },
+        "verifications": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ClaimVerification"
+          },
+          "title": "Verifications",
+          "type": "array"
+        },
+        "policy_rules": {
+          "default": [],
+          "description": "Snapshot of the rules exactly as evaluated.",
+          "items": {
+            "$ref": "#/$defs/PolicyRule"
+          },
+          "title": "Policy Rules",
+          "type": "array"
+        },
+        "policy_results": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PolicyResult"
+          },
+          "title": "Policy Results",
+          "type": "array"
+        },
+        "conflicts": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Conflict"
+          },
+          "title": "Conflicts",
+          "type": "array"
+        },
+        "missing_info": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/MissingInfo"
+          },
+          "title": "Missing Info",
+          "type": "array"
+        },
+        "prediction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Prediction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/AuditStep"
+          },
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        }
+      },
+      "required": [
+        "schema_version",
+        "trace_id",
+        "proposal_hash",
+        "input_fingerprint",
+        "component_versions",
+        "run",
+        "proposal",
+        "steps",
+        "verdict"
+      ],
+      "title": "AuditTrace",
+      "type": "object"
+    },
+    "Blocker": {
+      "additionalProperties": false,
+      "description": "One reason the proposal cannot be approved as-is.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/BlockerCode"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The graph node responsible, or for UNRESOLVED_REFERENCE the ID the agent cited that does not resolve. None only for LOW_CONFIDENCE.",
+          "title": "Subject"
+        }
+      },
+      "required": [
+        "code",
+        "subject"
+      ],
+      "title": "Blocker",
+      "type": "object"
+    },
+    "BlockerCode": {
+      "enum": [
+        "policy_deny",
+        "policy_escalate",
+        "unresolved_conflict",
+        "blocking_missing_info",
+        "claim_contradicted",
+        "unresolved_reference",
+        "low_confidence"
+      ],
+      "title": "BlockerCode",
+      "type": "string"
+    },
+    "Claim": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "'clm_' = asserted by the agent, 'obs_' = auditor observation.",
+          "pattern": "^(?:clm|obs)_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "field": {
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "evidence_ids": {
+          "default": [],
+          "description": "Evidence cited for an observed claim.",
+          "items": {
+            "pattern": "^ev_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Evidence Ids",
+          "type": "array"
+        },
+        "derived_from": {
+          "default": [],
+          "description": "Input claims of a derived claim (same author only).",
+          "items": {
+            "pattern": "^(?:clm|obs)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Derived From",
+          "type": "array"
+        },
+        "derivation": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Versioned derivation function, e.g. 'dti_v1'. Derived only.",
+          "title": "Derivation"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Author's confidence that the claim reflects its evidence/inputs. For agent claims this is self-reported and never trusted by the auditor. It is not the probability that the claim is TRUE; that depends on source reliability.",
+          "title": "Confidence"
+        }
+      },
+      "required": [
+        "id",
+        "field",
+        "value"
+      ],
+      "title": "Claim",
+      "type": "object"
+    },
+    "ClaimVerification": {
+      "additionalProperties": false,
+      "description": "The auditor's check of one agent claim against the evidence the claim cites.\n\nThe auditor compares the claim with its *own* observations (``obs_``) read from the\ncited evidence, so the check never relies on the agent's reading. Whether the claim\nagrees with evidence it did *not* cite is a separate question, answered by\n``Conflict`` records.",
+      "properties": {
+        "id": {
+          "pattern": "^cv_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "claim_id": {
+          "pattern": "^clm_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Claim Id",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/VerificationStatus"
+        },
+        "observation_ids": {
+          "default": [],
+          "description": "Auditor observations the claim was compared with.",
+          "items": {
+            "pattern": "^obs_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Observation Ids",
+          "type": "array"
+        },
+        "checked_evidence_ids": {
+          "default": [],
+          "description": "Cited evidence the auditor resolved and examined.",
+          "items": {
+            "pattern": "^ev_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Checked Evidence Ids",
+          "type": "array"
+        },
+        "method": {
+          "description": "Comparison procedure, e.g. 'numeric_tolerance'.",
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Method",
+          "type": "string"
+        },
+        "method_version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Method Version",
+          "type": "string"
+        },
+        "explanation": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Explanation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "claim_id",
+        "status",
+        "method",
+        "method_version",
+        "explanation"
+      ],
+      "title": "ClaimVerification",
+      "type": "object"
+    },
+    "ComponentVersions": {
+      "additionalProperties": false,
+      "description": "Everything on the auditor side whose change could change the verdict (principle 5).",
+      "properties": {
+        "auditor": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Auditor",
+          "type": "string"
+        },
+        "policy_pack": {
+          "description": "Policy pack id@version, e.g. 'loan_basic@1.0.0'.",
+          "pattern": "^\\S{1,64}$",
+          "title": "Policy Pack",
+          "type": "string"
+        },
+        "verifier": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Verifier",
+          "type": "string"
+        },
+        "confidence": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Confidence",
+          "type": "string"
+        },
+        "extractor": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Extractor"
+        },
+        "risk_model": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Risk Model"
+        },
+        "llm": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Model id + prompt version, if used.",
+          "title": "Llm"
+        }
+      },
+      "required": [
+        "auditor",
+        "policy_pack",
+        "verifier",
+        "confidence"
+      ],
+      "title": "ComponentVersions",
+      "type": "object"
+    },
+    "ConfidenceBreakdown": {
+      "additionalProperties": false,
+      "description": "How likely the auditor thinks the *proposed* decision is correct, and why.\n\n``overall`` is the quantity that gets calibrated against outcomes: \"of proposals the\nauditor scored 0.8, about 80% turned out correct\". The contract does not fix the\naggregation formula. ``method`` names it and every component is recorded, so the\noverall value can be recomputed and audited.",
+      "properties": {
+        "overall": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Overall",
+          "type": "number"
+        },
+        "method": {
+          "description": "Aggregation method + version, e.g. 'weighted_mean_v1'.",
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Method",
+          "type": "string"
+        },
+        "components": {
+          "items": {
+            "$ref": "#/$defs/ConfidenceComponent"
+          },
+          "minItems": 1,
+          "title": "Components",
+          "type": "array"
+        },
+        "escalation_threshold": {
+          "description": "Below this the verdict cannot be APPROVE (LOW_CONFIDENCE blocker).",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Escalation Threshold",
+          "type": "number"
+        },
+        "source_reliability": {
+          "description": "Learned reliability per source_type, as used for this decision.",
+          "patternProperties": {
+            "^[a-z][a-z0-9_.:-]{0,63}$": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            }
+          },
+          "title": "Source Reliability",
+          "type": "object"
+        },
+        "agent_reliability": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Learned track record of the proposing agent, if any.",
+          "title": "Agent Reliability"
+        }
+      },
+      "required": [
+        "overall",
+        "method",
+        "components",
+        "escalation_threshold"
+      ],
+      "title": "ConfidenceBreakdown",
+      "type": "object"
+    },
+    "ConfidenceComponent": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Value",
+          "type": "number"
+        },
+        "weight": {
+          "minimum": 0.0,
+          "title": "Weight",
+          "type": "number"
+        },
+        "explanation": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Explanation",
+          "type": "string"
+        },
+        "refs": {
+          "default": [],
+          "description": "Graph nodes that drove this component.",
+          "items": {
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "weight",
+        "explanation"
+      ],
+      "title": "ConfidenceComponent",
+      "type": "object"
+    },
+    "Conflict": {
+      "additionalProperties": false,
+      "description": "Claims (agent and/or auditor) that cannot all be true.",
+      "properties": {
+        "id": {
+          "pattern": "^cf_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ConflictKind"
+        },
+        "fields": {
+          "items": {
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Fields",
+          "type": "array"
+        },
+        "claim_ids": {
+          "items": {
+            "pattern": "^(?:clm|obs)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "minItems": 2,
+          "title": "Claim Ids",
+          "type": "array"
+        },
+        "severity": {
+          "description": "0 = cosmetic, 1 = decision-changing.",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Severity",
+          "type": "number"
+        },
+        "description": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConflictResolution"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "None means UNRESOLVED; unresolved conflicts block APPROVE."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "fields",
+        "claim_ids",
+        "severity",
+        "description"
+      ],
+      "title": "Conflict",
+      "type": "object"
+    },
+    "ConflictKind": {
+      "enum": [
+        "value_mismatch",
+        "cross_field_inconsistency"
+      ],
+      "title": "ConflictKind",
+      "type": "string"
+    },
+    "ConflictResolution": {
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "description": "Versioned resolution procedure, e.g. 'reliability_vote_v1'.",
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Method",
+          "type": "string"
+        },
+        "chosen_claim_id": {
+          "pattern": "^(?:clm|obs)_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Chosen Claim Id",
+          "type": "string"
+        },
+        "rationale": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "chosen_claim_id",
+        "rationale"
+      ],
+      "title": "ConflictResolution",
+      "type": "object"
+    },
+    "Decision": {
+      "description": "The three possible outputs. Abstaining is a first-class decision (principle 4).",
+      "enum": [
+        "approve",
+        "deny",
+        "escalate_to_human"
+      ],
+      "title": "Decision",
+      "type": "string"
+    },
+    "DecisionProposal": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^prop_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "agent_id": {
+          "description": "Which agent proposed this, e.g. 'underwriter-llm'.",
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Agent Id",
+          "type": "string"
+        },
+        "agent_version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Agent Version",
+          "type": "string"
+        },
+        "task": {
+          "$ref": "#/$defs/Task"
+        },
+        "proposed_decision": {
+          "$ref": "#/$defs/Decision"
+        },
+        "claims": {
+          "default": [],
+          "description": "The agent's claims ('clm_' ids).",
+          "items": {
+            "$ref": "#/$defs/Claim"
+          },
+          "title": "Claims",
+          "type": "array"
+        },
+        "evidence_refs": {
+          "default": [],
+          "description": "Every evidence item the agent consulted (its bibliography).",
+          "items": {
+            "pattern": "^ev_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "tool_calls": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ToolCall"
+          },
+          "title": "Tool Calls",
+          "type": "array"
+        },
+        "rationale": {
+          "$ref": "#/$defs/Rationale"
+        },
+        "context": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "description": "Free-form agent context. Recorded and hashed, never used to decide.",
+          "title": "Context",
+          "type": "object"
+        },
+        "submitted_at": {
+          "format": "date-time",
+          "title": "Submitted At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "agent_id",
+        "agent_version",
+        "task",
+        "proposed_decision",
+        "rationale",
+        "submitted_at"
+      ],
+      "title": "DecisionProposal",
+      "type": "object"
+    },
+    "Evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^ev_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "content": {
+          "description": "Verbatim excerpt of the source.",
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Content",
+          "type": "string"
+        },
+        "content_hash": {
+          "description": "sha256 of `content`; verified on load.",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Content Hash",
+          "type": "string"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "required": [
+        "id",
+        "content",
+        "content_hash",
+        "provenance"
+      ],
+      "title": "Evidence",
+      "type": "object"
+    },
+    "ExtractionMethod": {
+      "enum": [
+        "structured_field",
+        "rule_based",
+        "llm",
+        "manual"
+      ],
+      "title": "ExtractionMethod",
+      "type": "string"
+    },
+    "JsonValue": {},
+    "MissingImpact": {
+      "enum": [
+        "blocking",
+        "degrading"
+      ],
+      "title": "MissingImpact",
+      "type": "string"
+    },
+    "MissingInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^mi_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "field": {
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/MissingReason"
+        },
+        "required_by": {
+          "default": [],
+          "description": "Rules that needed this field. Empty = needed by the risk model.",
+          "items": {
+            "pattern": "^rule_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Required By",
+          "type": "array"
+        },
+        "impact": {
+          "$ref": "#/$defs/MissingImpact"
+        },
+        "description": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "field",
+        "reason",
+        "impact",
+        "description"
+      ],
+      "title": "MissingInfo",
+      "type": "object"
+    },
+    "MissingReason": {
+      "enum": [
+        "absent",
+        "unverified"
+      ],
+      "title": "MissingReason",
+      "type": "string"
+    },
+    "Operator": {
+      "enum": [
+        "lt",
+        "le",
+        "gt",
+        "ge",
+        "eq",
+        "ne",
+        "in",
+        "not_in"
+      ],
+      "title": "Operator",
+      "type": "string"
+    },
+    "PolicyResult": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^pr_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "rule_id": {
+          "pattern": "^rule_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "rule_version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Rule Version",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/PolicyStatus"
+        },
+        "claim_ids": {
+          "default": [],
+          "description": "Claims the rule was evaluated on: auditor observations or SUPPORTED agent claims only (checked by the trace).",
+          "items": {
+            "pattern": "^(?:clm|obs)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Claim Ids",
+          "type": "array"
+        },
+        "observed_value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed Value"
+        },
+        "effect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuleEffect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Effect applied: None on PASS, else the rule's on_fail/on_missing."
+        }
+      },
+      "required": [
+        "id",
+        "rule_id",
+        "rule_version",
+        "status"
+      ],
+      "title": "PolicyResult",
+      "type": "object"
+    },
+    "PolicyRule": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^rule_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Version",
+          "type": "string"
+        },
+        "description": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "field": {
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "operator": {
+          "$ref": "#/$defs/Operator"
+        },
+        "operand": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Operand"
+        },
+        "severity": {
+          "$ref": "#/$defs/RuleSeverity"
+        },
+        "on_fail": {
+          "$ref": "#/$defs/RuleEffect"
+        },
+        "on_missing": {
+          "$ref": "#/$defs/RuleEffect",
+          "default": "escalate",
+          "description": "Effect when the field has no usable claim (rule NOT_EVALUABLE)."
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "description",
+        "field",
+        "operator",
+        "operand",
+        "severity",
+        "on_fail"
+      ],
+      "title": "PolicyRule",
+      "type": "object"
+    },
+    "PolicyStatus": {
+      "enum": [
+        "pass",
+        "fail",
+        "not_evaluable"
+      ],
+      "title": "PolicyStatus",
+      "type": "string"
+    },
+    "Prediction": {
+      "additionalProperties": false,
+      "description": "The auditor's own forecast of the case outcome. ``Outcome`` is compared against it.",
+      "properties": {
+        "id": {
+          "pattern": "^pred_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "target": {
+          "description": "What is predicted, e.g. 'loan.default_12m'.",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Target",
+          "type": "string"
+        },
+        "probability": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Probability",
+          "type": "number"
+        },
+        "model_name": {
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Model Name",
+          "type": "string"
+        },
+        "model_version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Model Version",
+          "type": "string"
+        },
+        "input_claim_ids": {
+          "description": "Observations or SUPPORTED agent claims only (checked by the trace).",
+          "items": {
+            "pattern": "^(?:clm|obs)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Input Claim Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "target",
+        "probability",
+        "model_name",
+        "model_version",
+        "input_claim_ids"
+      ],
+      "title": "Prediction",
+      "type": "object"
+    },
+    "Provenance": {
+      "additionalProperties": false,
+      "properties": {
+        "source_id": {
+          "pattern": "^src_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Source Id",
+          "type": "string"
+        },
+        "locator": {
+          "description": "Location in the source, e.g. 'page=1;line=14' or 'field:gross_pay'.",
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Locator",
+          "type": "string"
+        },
+        "extraction_method": {
+          "$ref": "#/$defs/ExtractionMethod"
+        },
+        "extractor": {
+          "description": "Component that produced the excerpt.",
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Extractor",
+          "type": "string"
+        },
+        "extractor_version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Extractor Version",
+          "type": "string"
+        },
+        "extracted_at": {
+          "format": "date-time",
+          "title": "Extracted At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_id",
+        "locator",
+        "extraction_method",
+        "extractor",
+        "extractor_version",
+        "extracted_at"
+      ],
+      "title": "Provenance",
+      "type": "object"
+    },
+    "Rationale": {
+      "additionalProperties": false,
+      "description": "Free text plus the node IDs it cites. It explains; it never decides.\n\nInline citations are written ``[ev_xxx]``, and every one must also be listed in\n``cited_ids``. Whether the cited IDs *exist* is checked by the trace: strictly for\nthe auditor's own rationale, and as an audit finding for the agent's (ADR-006).",
+      "properties": {
+        "text": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "cited_ids": {
+          "default": [],
+          "items": {
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Cited Ids",
+          "type": "array"
+        },
+        "generator": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "'template' or 'llm:<model-id>'. Required for verdicts.",
+          "title": "Generator"
+        },
+        "generator_version": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Generator Version"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "Rationale",
+      "type": "object"
+    },
+    "RuleEffect": {
+      "enum": [
+        "deny",
+        "escalate",
+        "flag"
+      ],
+      "title": "RuleEffect",
+      "type": "string"
+    },
+    "RuleSeverity": {
+      "enum": [
+        "hard",
+        "soft"
+      ],
+      "title": "RuleSeverity",
+      "type": "string"
+    },
+    "RunInfo": {
+      "additionalProperties": false,
+      "description": "Non-deterministic run metadata. Excluded when comparing replays (ADR-010).",
+      "properties": {
+        "run_id": {
+          "pattern": "^run_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Run Id",
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "title": "Started At",
+          "type": "string"
+        },
+        "finished_at": {
+          "format": "date-time",
+          "title": "Finished At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "started_at",
+        "finished_at"
+      ],
+      "title": "RunInfo",
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^src_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "source_type": {
+          "description": "Domain-defined kind, e.g. 'paystub', 'credit_report'.",
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Source Type",
+          "type": "string"
+        },
+        "case_id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Case this source belongs to; None for shared reference data. The auditor only resolves references within the proposal's case.",
+          "title": "Case Id"
+        },
+        "issuer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Who produced the source, if known.",
+          "title": "Issuer"
+        },
+        "received_at": {
+          "description": "When the store received the source.",
+          "format": "date-time",
+          "title": "Received At",
+          "type": "string"
+        },
+        "as_of": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When the information was current (statement date, pull date).",
+          "title": "As Of"
+        },
+        "content_hash": {
+          "description": "Hash of the raw source as received.",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Content Hash",
+          "type": "string"
+        },
+        "uri": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the raw source is stored.",
+          "title": "Uri"
+        }
+      },
+      "required": [
+        "id",
+        "source_type",
+        "case_id",
+        "received_at",
+        "content_hash"
+      ],
+      "title": "Source",
+      "type": "object"
+    },
+    "StepKind": {
+      "enum": [
+        "resolve_references",
+        "observe",
+        "verify_claims",
+        "detect_conflicts",
+        "evaluate_policy",
+        "check_completeness",
+        "predict",
+        "assess_confidence",
+        "decide"
+      ],
+      "title": "StepKind",
+      "type": "string"
+    },
+    "Task": {
+      "additionalProperties": false,
+      "description": "What the agent was asked to decide.",
+      "properties": {
+        "kind": {
+          "description": "Task type; selects the domain plugin and policy pack.",
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Kind",
+          "type": "string"
+        },
+        "case_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+          "title": "Case Id",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        }
+      },
+      "required": [
+        "kind",
+        "case_id"
+      ],
+      "title": "Task",
+      "type": "object"
+    },
+    "ToolCall": {
+      "additionalProperties": false,
+      "description": "A tool invocation the agent *reports* having made. The auditor checks its outputs.",
+      "properties": {
+        "id": {
+          "pattern": "^tc_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "tool": {
+          "description": "Tool name, e.g. 'credit_bureau.pull'.",
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Tool",
+          "type": "string"
+        },
+        "tool_version": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool Version"
+        },
+        "arguments": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Arguments",
+          "type": "object"
+        },
+        "called_at": {
+          "format": "date-time",
+          "title": "Called At",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ToolCallStatus"
+        },
+        "output_hash": {
+          "anyOf": [
+            {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Hash of the raw tool output, as the agent saw it.",
+          "title": "Output Hash"
+        },
+        "result_source_ids": {
+          "default": [],
+          "description": "Store sources the tool output was ingested as.",
+          "items": {
+            "pattern": "^src_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Result Source Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "tool",
+        "called_at",
+        "status"
+      ],
+      "title": "ToolCall",
+      "type": "object"
+    },
+    "ToolCallStatus": {
+      "enum": [
+        "ok",
+        "error"
+      ],
+      "title": "ToolCallStatus",
+      "type": "string"
+    },
+    "Verdict": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^vd_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "proposal_id": {
+          "pattern": "^prop_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Proposal Id",
+          "type": "string"
+        },
+        "proposed_decision": {
+          "$ref": "#/$defs/Decision",
+          "description": "Copied from the proposal for consumers."
+        },
+        "decision": {
+          "$ref": "#/$defs/Decision"
+        },
+        "blockers": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Blocker"
+          },
+          "title": "Blockers",
+          "type": "array"
+        },
+        "confidence": {
+          "$ref": "#/$defs/ConfidenceBreakdown"
+        },
+        "rationale": {
+          "$ref": "#/$defs/Rationale"
+        }
+      },
+      "required": [
+        "id",
+        "proposal_id",
+        "proposed_decision",
+        "decision",
+        "confidence",
+        "rationale"
+      ],
+      "title": "Verdict",
+      "type": "object"
+    },
+    "VerificationStatus": {
+      "enum": [
+        "supported",
+        "contradicted",
+        "insufficient",
+        "ungrounded"
+      ],
+      "title": "VerificationStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "trace_id": {
+      "description": "Same as trace.trace_id.",
+      "pattern": "^trc_[a-z0-9][a-z0-9_.-]{0,63}$",
+      "title": "Trace Id",
+      "type": "string"
+    },
+    "decision": {
+      "$ref": "#/$defs/Decision",
+      "description": "The auditor's final decision (trace.verdict)."
+    },
+    "trace": {
+      "$ref": "#/$defs/AuditTrace"
+    }
+  },
+  "required": [
+    "trace_id",
+    "decision",
+    "trace"
+  ],
+  "title": "AuditedDecision",
+  "type": "object"
+}

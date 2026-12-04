@@ -1,0 +1,191 @@
+"""AuditPipeline: runs the audit stages in a fixed order and records the reasoning path.
+
+Responsibilities kept in the pipeline, not in the stages (ADR-013):
+
+- **Order.** Stages must follow the order of ``StepKind`` (resolve, observe, verify,
+  conflicts, policy, completeness, predict, confidence, decide), and the trace assembler
+  must come last. A misordered pipeline is rejected when it is built, not at audit time.
+- **Ownership.** Every artifact slot is filled by at most one stage, and a stage may only
+  fill the slots it declares. A later stage can't overwrite an earlier finding.
+- **Steps.** The pipeline creates each ``AuditStep`` from the stage's actual output, so
+  every finding is produced by exactly one step by construction.
+- **Versions and run metadata.** ``ComponentVersions`` comes from the stages' declared
+  versions; ``RunInfo`` (random run ID, wall clock) is the only non-replayable part.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
+from itertools import pairwise
+from typing import Any
+
+from core.contracts import (
+    AuditedDecision,
+    AuditStep,
+    ComponentVersions,
+    DecisionProposal,
+    IdPrefix,
+    PolicyRule,
+    StepKind,
+    canonical_json,
+    make_id,
+)
+from core.contracts.hashing import sha256_hex
+from core.engine.context import ARTIFACT_SLOTS, AuditContext
+from core.engine.stage import Stage, StageContractError
+from core.engine.stages import default_stages
+from core.engine.store import EvidenceStore
+
+#: Version of the pipeline mechanics. The stage versions are appended as a fingerprint.
+AUDITOR_VERSION = "0.1.0"
+
+_KIND_ORDER = {kind: i for i, kind in enumerate(StepKind)}
+
+
+class PipelineConfigError(ValueError):
+    """The stage list breaks an ordering or ownership rule."""
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def check_stages(stages: Sequence[Stage]) -> None:
+    """Raise PipelineConfigError unless ``stages`` form a valid audit pipeline."""
+    if not stages:
+        raise PipelineConfigError("a pipeline needs at least a decide stage and a trace stage")
+    owner: dict[str, str] = {}
+    for s in stages:
+        unknown = s.writes - ARTIFACT_SLOTS
+        if unknown:
+            raise PipelineConfigError(f"stage {s.name} writes unknown slots {sorted(unknown)}")
+        for slot in s.writes:
+            if slot in owner:
+                raise PipelineConfigError(
+                    f"slot '{slot}' is written by both {owner[slot]} and {s.name}"
+                )
+            owner[slot] = s.name
+
+    *steps, last = stages
+    if last.step_kind is not None or "trace" not in last.writes:
+        raise PipelineConfigError("the last stage must be the trace assembler (no step kind)")
+    kinds = [s.step_kind for s in steps]
+    if any(k is None for k in kinds):
+        raise PipelineConfigError("only the last stage may run without a step kind")
+    ranks = [_KIND_ORDER[k] for k in kinds if k is not None]
+    if any(a >= b for a, b in pairwise(ranks)):
+        raise PipelineConfigError(
+            "stages must follow StepKind order, each kind at most once: "
+            + " -> ".join(str(k) for k in kinds)
+        )
+    if StepKind.DECIDE not in kinds:
+        raise PipelineConfigError("the pipeline has no decide stage")
+
+
+def component_versions(stages: Sequence[Stage], policy_pack: str) -> ComponentVersions:
+    """Versions of everything that can change a verdict (principle 5 / ADR-010)."""
+    by_kind = {s.step_kind: s for s in stages}
+
+    def tag(kind: StepKind) -> str:
+        s = by_kind.get(kind)
+        return f"{s.name}@{s.version}" if s is not None else "none"
+
+    fingerprint = sha256_hex(canonical_json([[s.name, s.version] for s in stages]))[:12]
+    return ComponentVersions(
+        auditor=f"{AUDITOR_VERSION}+{fingerprint}",
+        policy_pack=policy_pack,
+        verifier=tag(StepKind.VERIFY_CLAIMS),
+        confidence=tag(StepKind.ASSESS_CONFIDENCE),
+    )
+
+
+def _node_ids(values: Iterable[Any]) -> tuple[str, ...]:
+    """IDs of the graph nodes among a stage's artifacts (records with an ``id``)."""
+    out: list[str] = []
+    for value in values:
+        items = value if isinstance(value, tuple) else (value,)
+        out += [nid for x in items if isinstance(nid := getattr(x, "id", None), str)]
+    return tuple(out)
+
+
+def _dedupe(ids: Iterable[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(ids))
+
+
+class AuditPipeline:
+    def __init__(
+        self,
+        stages: Sequence[Stage],
+        store: EvidenceStore,
+        *,
+        policy_rules: Sequence[PolicyRule] = (),
+        policy_pack: str = "none@0.0.0",
+        clock: Callable[[], datetime] = _utcnow,
+    ) -> None:
+        self._stages = tuple(stages)
+        check_stages(self._stages)
+        self._store = store
+        self._policy_rules = tuple(policy_rules)
+        self._clock = clock
+        self.component_versions = component_versions(self._stages, policy_pack)
+
+    @property
+    def stages(self) -> tuple[Stage, ...]:
+        return self._stages
+
+    def audit(self, proposal: DecisionProposal) -> AuditedDecision:
+        """Audit one proposal. Same proposal + store + versions => same replay view."""
+        proposal_hash = proposal.content_hash()
+        ctx = AuditContext(
+            proposal=proposal,
+            proposal_hash=proposal_hash,
+            store=self._store,
+            policy_rules=self._policy_rules,
+            component_versions=self.component_versions,
+            run_id=f"run_{uuid.uuid4().hex}",
+            started_at=self._clock(),
+            clock=self._clock,
+        )
+        for order, stage in enumerate(self._stages, start=1):
+            out = stage.run(ctx)
+            undeclared = set(out.updates) - stage.writes
+            if undeclared:
+                raise StageContractError(
+                    f"stage {stage.name} returned undeclared slots {sorted(undeclared)}"
+                )
+            changes: dict[str, Any] = dict(out.updates)
+            if stage.step_kind is not None:
+                step = AuditStep(
+                    id=make_id(IdPrefix.STEP, proposal_hash, order, stage.step_kind.value),
+                    order=order,
+                    kind=stage.step_kind,
+                    summary=out.summary,
+                    inputs=_dedupe(out.inputs),
+                    outputs=_node_ids(out.updates.values()),
+                )
+                changes["steps"] = (*ctx.steps, step)
+            ctx = replace(ctx, **changes)
+
+        if ctx.trace is None:
+            raise StageContractError(f"stage {self._stages[-1].name} did not produce a trace")
+        return AuditedDecision.from_trace(ctx.trace)
+
+
+def default_pipeline(
+    store: EvidenceStore,
+    *,
+    policy_rules: Sequence[PolicyRule] = (),
+    policy_pack: str = "none@0.0.0",
+    clock: Callable[[], datetime] = _utcnow,
+) -> AuditPipeline:
+    """The Phase 1 skeleton: every stage is a stub (see core/engine/stages/)."""
+    return AuditPipeline(
+        default_stages(),
+        store,
+        policy_rules=policy_rules,
+        policy_pack=policy_pack,
+        clock=clock,
+    )

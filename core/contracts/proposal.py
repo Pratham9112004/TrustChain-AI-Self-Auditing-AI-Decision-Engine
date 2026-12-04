@@ -102,6 +102,20 @@ class DecisionProposal(Contract):
         """IDs the agent minted in this proposal."""
         return {self.id, *(c.id for c in self.claims), *(t.id for t in self.tool_calls)}
 
+    def external_refs(self) -> tuple[str, ...]:
+        """IDs the agent references outside its own proposal, sorted.
+
+        These are store records (cited evidence, tool-call result sources) and policy
+        rules the rationale cites. The auditor must resolve them in the proposal's case;
+        whatever does not resolve becomes ``AuditTrace.unresolved_refs`` (ADR-006).
+        """
+        refs = {*self.evidence_refs, *self.rationale.cited_ids}
+        for c in self.claims:
+            refs.update(c.evidence_ids)
+        for t in self.tool_calls:
+            refs.update(t.result_source_ids)
+        return tuple(sorted(refs - self.local_ids()))
+
     @model_validator(mode="after")
     def _well_formed(self) -> DecisionProposal:
         errors: list[str] = []

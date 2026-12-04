@@ -32,7 +32,6 @@ from core.contracts.evidence import Claim, Evidence, Source, derivation_cycles
 from core.contracts.findings import (
     ClaimVerification,
     Conflict,
-    MissingImpact,
     MissingInfo,
     VerificationStatus,
 )
@@ -48,9 +47,9 @@ from core.contracts.ids import (
     TraceId,
     kind_of,
 )
-from core.contracts.policy import PolicyResult, PolicyRule, PolicyStatus, RuleEffect
+from core.contracts.policy import PolicyResult, PolicyRule, PolicyStatus
 from core.contracts.proposal import DecisionProposal
-from core.contracts.verdict import Blocker, BlockerCode, Verdict
+from core.contracts.verdict import Blocker, BlockerCode, Verdict, compute_blockers
 
 
 class StepKind(StrEnum):
@@ -148,10 +147,6 @@ def compute_input_fingerprint(proposal_hash: str, sources: tuple[Source, ...]) -
 _NODE_BLOCKERS = frozenset(BlockerCode) - {
     BlockerCode.LOW_CONFIDENCE,
     BlockerCode.UNRESOLVED_REFERENCE,
-}
-_EFFECT_BLOCKER = {
-    RuleEffect.DENY: BlockerCode.POLICY_DENY,
-    RuleEffect.ESCALATE: BlockerCode.POLICY_ESCALATE,
 }
 
 
@@ -280,32 +275,14 @@ class AuditTrace(Contract):
 
     def compute_blockers(self) -> tuple[Blocker, ...]:
         """Reasons the proposal cannot be approved, derived from the graph alone."""
-        out: list[Blocker] = []
-        for pr in self.policy_results:
-            if pr.effect in _EFFECT_BLOCKER:
-                out.append(Blocker(code=_EFFECT_BLOCKER[pr.effect], subject=pr.id))
-        out += [
-            Blocker(code=BlockerCode.UNRESOLVED_CONFLICT, subject=c.id)
-            for c in self.conflicts
-            if not c.resolved
-        ]
-        out += [
-            Blocker(code=BlockerCode.BLOCKING_MISSING_INFO, subject=m.id)
-            for m in self.missing_info
-            if m.impact is MissingImpact.BLOCKING
-        ]
-        out += [
-            Blocker(code=BlockerCode.CLAIM_CONTRADICTED, subject=v.id)
-            for v in self.verifications
-            if v.status is VerificationStatus.CONTRADICTED
-        ]
-        out += [
-            Blocker(code=BlockerCode.UNRESOLVED_REFERENCE, subject=ref)
-            for ref in self.unresolved_refs
-        ]
-        if self.verdict.confidence.below_threshold:
-            out.append(Blocker(code=BlockerCode.LOW_CONFIDENCE, subject=None))
-        return tuple(out)
+        return compute_blockers(
+            policy_results=self.policy_results,
+            conflicts=self.conflicts,
+            missing_info=self.missing_info,
+            verifications=self.verifications,
+            unresolved_refs=self.unresolved_refs,
+            confidence=self.verdict.confidence,
+        )
 
     def replay_view(self) -> dict:
         """The trace minus run metadata: two replays of one case must compare equal here."""

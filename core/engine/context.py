@@ -1,0 +1,80 @@
+"""AuditContext: everything one audit knows at a given point in the pipeline.
+
+The context is immutable. Each stage reads it and returns new artifacts; the pipeline
+then makes a *new* context with those artifacts added (``dataclasses.replace``). No stage
+can change or remove what an earlier stage produced.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+
+from core.contracts import (
+    AuditStep,
+    AuditTrace,
+    Claim,
+    ClaimVerification,
+    ComponentVersions,
+    ConfidenceBreakdown,
+    Conflict,
+    DecisionProposal,
+    Evidence,
+    MissingInfo,
+    PolicyResult,
+    PolicyRule,
+    Source,
+    Verdict,
+)
+from core.engine.store import EvidenceStore
+
+#: Context fields that stages may fill, each by exactly one stage (checked by the pipeline).
+ARTIFACT_SLOTS = frozenset(
+    {
+        "sources",
+        "evidence",
+        "unresolved_refs",
+        "observations",
+        "verifications",
+        "conflicts",
+        "policy_results",
+        "missing_info",
+        "confidence",
+        "verdict",
+        "trace",
+    }
+)
+
+
+@dataclass(frozen=True)
+class AuditContext:
+    # ---- fixed when the audit starts
+    proposal: DecisionProposal
+    proposal_hash: str
+    store: EvidenceStore
+    policy_rules: tuple[PolicyRule, ...]
+    component_versions: ComponentVersions
+    run_id: str
+    started_at: datetime
+    clock: Callable[[], datetime]
+
+    # ---- artifacts, filled by stages in pipeline order
+    sources: tuple[Source, ...] = ()
+    evidence: tuple[Evidence, ...] = ()
+    unresolved_refs: tuple[str, ...] = ()
+    observations: tuple[Claim, ...] = ()
+    verifications: tuple[ClaimVerification, ...] = ()
+    conflicts: tuple[Conflict, ...] = ()
+    policy_results: tuple[PolicyResult, ...] = ()
+    missing_info: tuple[MissingInfo, ...] = ()
+    confidence: ConfidenceBreakdown | None = None
+    verdict: Verdict | None = None
+    trace: AuditTrace | None = None
+
+    # ---- the reasoning path; only the pipeline appends to it
+    steps: tuple[AuditStep, ...] = ()
+
+    @property
+    def case_id(self) -> str:
+        return self.proposal.task.case_id
