@@ -141,6 +141,17 @@ class SqlEvidenceStore:
         source = Source.model_validate_json(row.source_json)
         return Evidence.model_validate_json(row.json) if _visible(source, case_id) else None
 
+    def list_evidence(self, case_id: str) -> tuple[Evidence, ...]:
+        """Every evidence item whose source belongs to ``case_id``, sorted by ID."""
+        with self._db.engine.connect() as conn:
+            rows = conn.execute(
+                select(t.evidence.c.json)
+                .join(t.sources, t.sources.c.id == t.evidence.c.source_id)
+                .where(t.sources.c.case_id == case_id)
+                .order_by(t.evidence.c.id)
+            ).all()
+        return tuple(Evidence.model_validate_json(r.json) for r in rows)
+
     def get_raw(self, source_id: str) -> RawContent | None:
         """The raw content of a source, if the store holds it (not case-scoped: for lineage)."""
         with self._db.engine.connect() as conn:

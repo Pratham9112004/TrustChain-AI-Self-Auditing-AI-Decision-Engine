@@ -28,7 +28,7 @@
         "inputs": {
           "default": [],
           "items": {
-            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
           },
           "title": "Inputs",
@@ -37,7 +37,7 @@
         "outputs": {
           "default": [],
           "items": {
-            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
           },
           "title": "Outputs",
@@ -93,7 +93,7 @@
           "default": [],
           "description": "IDs the agent referenced that the auditor could not resolve in this case.",
           "items": {
-            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
           },
           "title": "Unresolved Refs",
@@ -130,6 +130,15 @@
             "$ref": "#/$defs/ClaimVerification"
           },
           "title": "Verifications",
+          "type": "array"
+        },
+        "omissions": {
+          "default": [],
+          "description": "Material facts in the case file the agent did not claim.",
+          "items": {
+            "$ref": "#/$defs/Omission"
+          },
+          "title": "Omissions",
           "type": "array"
         },
         "policy_rules": {
@@ -212,7 +221,7 @@
         "subject": {
           "anyOf": [
             {
-              "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+              "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
               "type": "string"
             },
             {
@@ -237,6 +246,7 @@
         "unresolved_conflict",
         "blocking_missing_info",
         "claim_contradicted",
+        "material_omission",
         "unresolved_reference",
         "low_confidence"
       ],
@@ -378,7 +388,7 @@
     },
     "ClaimVerification": {
       "additionalProperties": false,
-      "description": "The auditor's check of one agent claim against the evidence the claim cites.\n\nThe auditor compares the claim with its *own* observations (``obs_``) read from the\ncited evidence, so the check never relies on the agent's reading. Whether the claim\nagrees with evidence it did *not* cite is a separate question, answered by\n``Conflict`` records.",
+      "description": "The auditor's check of one agent claim against the evidence the claim cites.\n\nA decisive status needs grounds the auditor produced itself: its *own* observations\n(``obs_``, read through a domain field map or recomputed), or quotes of the cited\nevidence (a typed parse of an unmapped excerpt, or a validated LLM citation). The\ncheck never relies on the agent's reading. Whether the claim agrees with evidence it\ndid *not* cite is a separate question, answered by ``Conflict`` records.",
       "properties": {
         "id": {
           "pattern": "^cv_[a-z0-9][a-z0-9_.-]{0,63}$",
@@ -393,6 +403,21 @@
         "status": {
           "$ref": "#/$defs/VerificationStatus"
         },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnsupportedReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Why the claim is UNSUPPORTED; None for decisive statuses."
+        },
+        "layer": {
+          "$ref": "#/$defs/VerificationLayer"
+        },
         "observation_ids": {
           "default": [],
           "description": "Auditor observations the claim was compared with.",
@@ -401,6 +426,15 @@
             "type": "string"
           },
           "title": "Observation Ids",
+          "type": "array"
+        },
+        "citations": {
+          "default": [],
+          "description": "Verbatim spans of the cited evidence the decision rests on.",
+          "items": {
+            "$ref": "#/$defs/EvidenceQuote"
+          },
+          "title": "Citations",
           "type": "array"
         },
         "checked_evidence_ids": {
@@ -414,7 +448,7 @@
           "type": "array"
         },
         "method": {
-          "description": "Comparison procedure, e.g. 'numeric_tolerance'.",
+          "description": "Comparison procedure, e.g. 'field_map_match'.",
           "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
           "title": "Method",
           "type": "string"
@@ -435,6 +469,7 @@
         "id",
         "claim_id",
         "status",
+        "layer",
         "method",
         "method_version",
         "explanation"
@@ -466,6 +501,20 @@
           "pattern": "^\\S{1,64}$",
           "title": "Confidence",
           "type": "string"
+        },
+        "verification_pack": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Domain verification pack id@version, if one was used.",
+          "title": "Verification Pack"
         },
         "extractor": {
           "anyOf": [
@@ -613,7 +662,7 @@
           "default": [],
           "description": "Graph nodes that drove this component.",
           "items": {
-            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
           },
           "title": "Refs",
@@ -859,6 +908,41 @@
       "title": "Evidence",
       "type": "object"
     },
+    "EvidenceQuote": {
+      "additionalProperties": false,
+      "description": "A verbatim span of an evidence excerpt: ``evidence.content[start:end] == quote``.\n\nThe contract checks the shape; the trace checks the quote against the evidence it\nembeds, so a fabricated span cannot be stored (principle 9).",
+      "properties": {
+        "evidence_id": {
+          "pattern": "^ev_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Evidence Id",
+          "type": "string"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "exclusiveMinimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "quote": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Quote",
+          "type": "string"
+        }
+      },
+      "required": [
+        "evidence_id",
+        "start",
+        "end",
+        "quote"
+      ],
+      "title": "EvidenceQuote",
+      "type": "object"
+    },
     "ExtractionMethod": {
       "enum": [
         "structured_field",
@@ -955,6 +1039,54 @@
       ],
       "title": "MissingReason",
       "type": "string"
+    },
+    "Omission": {
+      "additionalProperties": false,
+      "description": "A material fact the auditor observed in the case file that the agent never claimed.\n\n\"Material\" is declared by the domain (verification pack), optionally only when the\nobserved value meets a condition, e.g. a sanctions hit that is ``true``.",
+      "properties": {
+        "id": {
+          "pattern": "^om_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "field": {
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "observation_ids": {
+          "items": {
+            "pattern": "^obs_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Observation Ids",
+          "type": "array"
+        },
+        "condition": {
+          "description": "Why the field is material, e.g. 'value == true'.",
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Condition",
+          "type": "string"
+        },
+        "description": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "field",
+        "observation_ids",
+        "condition",
+        "description"
+      ],
+      "title": "Omission",
+      "type": "object"
     },
     "Operator": {
       "enum": [
@@ -1288,7 +1420,7 @@
         "cited_ids": {
           "default": [],
           "items": {
-            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
           },
           "title": "Cited Ids",
@@ -1468,6 +1600,7 @@
         "resolve_references",
         "observe",
         "verify_claims",
+        "detect_omissions",
         "detect_conflicts",
         "evaluate_policy",
         "check_completeness",
@@ -1600,6 +1733,24 @@
       "title": "ToolCallStatus",
       "type": "string"
     },
+    "UnsupportedReason": {
+      "description": "Why a claim could not be established. Set exactly when the status is UNSUPPORTED.",
+      "enum": [
+        "no_resolvable_citation",
+        "citation_silent",
+        "citation_other_field",
+        "ambiguous_excerpt",
+        "unparseable",
+        "derivation_unknown",
+        "derivation_input_unsupported",
+        "derivation_not_recomputable",
+        "llm_abstained",
+        "llm_citation_invalid",
+        "llm_malformed_response"
+      ],
+      "title": "UnsupportedReason",
+      "type": "string"
+    },
     "Verdict": {
       "additionalProperties": false,
       "properties": {
@@ -1646,12 +1797,19 @@
       "title": "Verdict",
       "type": "object"
     },
+    "VerificationLayer": {
+      "enum": [
+        "deterministic",
+        "llm"
+      ],
+      "title": "VerificationLayer",
+      "type": "string"
+    },
     "VerificationStatus": {
       "enum": [
         "supported",
         "contradicted",
-        "insufficient",
-        "ungrounded"
+        "unsupported"
       ],
       "title": "VerificationStatus",
       "type": "string"

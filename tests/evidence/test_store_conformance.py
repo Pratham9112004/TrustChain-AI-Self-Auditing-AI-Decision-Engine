@@ -54,6 +54,19 @@ def _forged(x: Extraction, **raw_changes) -> Extraction:
     )
 
 
+def test_list_evidence_is_exactly_the_case_file(store):
+    mine = text_extraction()
+    mine_json = json_extraction()
+    other = text_extraction("Other\nTotal: 412.50 EUR\n", case_id="C-2")
+    shared = json_extraction({"amount": 1, "items": [{"name": "a"}, {"name": "b"}]}, case_id=None)
+    for x in (mine, mine_json, other, shared):
+        store.ingest(x)
+    expected = sorted((*mine.evidence, *mine_json.evidence), key=lambda e: e.id)
+    assert store.list_evidence(CASE) == tuple(expected)
+    assert store.list_evidence("C-2") == other.evidence
+    assert store.list_evidence("C-404") == ()
+
+
 def test_ingest_then_resolve_in_case(store):
     x = text_extraction()
     store.ingest(x)

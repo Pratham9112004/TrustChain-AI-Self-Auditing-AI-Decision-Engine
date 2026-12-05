@@ -1,0 +1,87 @@
+{
+  "case_id": "APP-L02",
+  "domain": "loan",
+  "task_kind": "loan_underwriting",
+  "description": "Contradictions: inflated income, earlier start date, higher score, a different employer.",
+  "records": [
+    {
+      "key": "paystub",
+      "adapter": "text",
+      "source_type": "paystub",
+      "issuer": "Fabrikam Inc",
+      "text": "PAYSTUB\nEmployee: Sam Lee\nEmployer: Fabrikam Inc\nEmployment start: 2023-06-01\nPay period: 2026-10-01 to 2026-10-31\nGross pay (monthly): 5,100.00 USD\nNet pay: see statement\n"
+    },
+    {
+      "key": "bureau",
+      "adapter": "api_response",
+      "source_type": "api.credit_bureau",
+      "method": "GET",
+      "url": "https://bureau.example.com/v2/reports/APP-L02",
+      "status": 200,
+      "body": {
+        "subject": "APP-L02",
+        "score": 640,
+        "monthly_obligations": 900,
+        "has_default": false,
+        "bankruptcy": false,
+        "open_collections": 0
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_income",
+      "field": "applicant.monthly_income",
+      "value": 5800.0,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "paystub",
+          "contains": "Gross pay"
+        }
+      ],
+      "gold": "contradicted",
+      "category": "contradiction_value"
+    },
+    {
+      "id": "clm_start",
+      "field": "applicant.employment_start",
+      "value": "2021-06-01",
+      "cites": [
+        {
+          "record": "paystub",
+          "contains": "Employment start:"
+        }
+      ],
+      "gold": "contradicted",
+      "category": "contradiction_date"
+    },
+    {
+      "id": "clm_score",
+      "field": "bureau.credit_score",
+      "value": 690,
+      "cites": [
+        {
+          "record": "bureau",
+          "pointer": "/body/score"
+        }
+      ],
+      "gold": "contradicted",
+      "category": "contradiction_value"
+    },
+    {
+      "id": "clm_employer",
+      "field": "applicant.employer",
+      "value": "Contoso Ltd",
+      "cites": [
+        {
+          "record": "paystub",
+          "contains": "Employer:"
+        }
+      ],
+      "gold": "contradicted",
+      "category": "contradiction_entity"
+    }
+  ],
+  "gold_omissions": []
+}

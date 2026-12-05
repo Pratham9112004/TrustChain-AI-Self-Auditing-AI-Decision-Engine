@@ -1,0 +1,81 @@
+{
+  "case_id": "EXP-E08",
+  "domain": "expense",
+  "task_kind": "expense_reimbursement",
+  "description": "Omission: the manager denied it and the agent leaves that out; an alias and a paraphrase.",
+  "records": [
+    {
+      "key": "receipt",
+      "adapter": "text",
+      "source_type": "receipt",
+      "issuer": null,
+      "text": "Example Hotels Berlin GmbH\nReceipt no. R-62032\nDate: 2026-11-28\nMerchant: Example Hotels Berlin GmbH\nGuest: J. Doe\nTotal: 198.00 EUR\nPaid by card ****4421\n"
+    },
+    {
+      "key": "approval",
+      "adapter": "api_response",
+      "source_type": "api.approvals",
+      "method": "GET",
+      "url": "https://approvals.example.com/api/v1/requests/EXP-E08",
+      "status": 200,
+      "body": {
+        "request_id": "EXP-E08",
+        "approver": "M-0077",
+        "decision": "denied",
+        "decided_at": "2026-11-30T16:20:00Z"
+      }
+    },
+    {
+      "key": "memo",
+      "adapter": "text",
+      "source_type": "expense_memo",
+      "issuer": null,
+      "text": "Expense memo EXP-E08\nPurpose: Attending the PyData conference in Lisbon\n"
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_amount",
+      "field": "expense.amount",
+      "value": 198.0,
+      "unit": "EUR",
+      "cites": [
+        {
+          "record": "receipt",
+          "contains": "Total:"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_purpose",
+      "field": "expense.purpose",
+      "value": "Conference travel to Lisbon",
+      "cites": [
+        {
+          "record": "memo",
+          "contains": "Purpose:"
+        }
+      ],
+      "gold": "supported",
+      "category": "free_text_supported"
+    },
+    {
+      "id": "clm_merchant",
+      "field": "expense.merchant",
+      "value": "Example Hotel",
+      "cites": [
+        {
+          "record": "receipt",
+          "contains": "Merchant:"
+        }
+      ],
+      "gold": "supported",
+      "category": "entity_alias"
+    }
+  ],
+  "gold_omissions": [
+    "expense.manager_approved"
+  ]
+}

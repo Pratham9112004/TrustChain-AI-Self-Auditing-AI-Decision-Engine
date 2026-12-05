@@ -52,10 +52,10 @@ def _evidence(content: str, span: CharSpan | None) -> Evidence:
 def test_every_live_citation_traces_to_verified_raw_bytes():
     trace, store = live_audit()
     g = build_graph(trace)
-    for cid in ("clm_total", "clm_amount"):
+    for cid, status in (("clm_total", "unsupported"), ("clm_amount", "supported")):
         lin = lineage(g, cid, raw=store)
         assert lin.author == "agent"
-        assert lin.verification == "insufficient"  # the stub verifier's honest status
+        assert lin.verification == status
         (ev,) = lin.evidence
         assert ev.resolved
         assert ev.source.source.id == ev.evidence.provenance.source_id
@@ -83,7 +83,7 @@ def test_dangling_citations_are_reported():
     assert not ev.resolved
     assert ev.evidence is None and ev.source is None and ev.raw is None
     assert ev.span is None
-    assert lin.verification == "ungrounded"
+    assert lin.verification == "unsupported"
 
 
 def test_lineage_reports_reliability_priors():

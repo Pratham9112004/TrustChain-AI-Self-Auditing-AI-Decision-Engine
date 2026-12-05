@@ -119,3 +119,18 @@ graph_edges = Table(
     ForeignKeyConstraint(["trace_id", "src"], ["graph_nodes.trace_id", "graph_nodes.node_id"]),
     ForeignKeyConstraint(["trace_id", "dst"], ["graph_nodes.trace_id", "graph_nodes.node_id"]),
 )
+
+# ------------------------------------------------------------------ LLM response cache
+
+#: One row per distinct LLM request (ADR-022). The key hashes provider, model, prompt
+#: version and the full request, so a replay of the same audit gets the same answer.
+llm_cache = Table(
+    "llm_cache",
+    metadata,
+    Column("key", String, primary_key=True),
+    Column("provider", String, nullable=False),
+    Column("model", String, nullable=False),
+    Column("prompt_version", String, nullable=False, index=True),
+    Column("request", Text, nullable=False),
+    Column("response", Text, nullable=False),
+)

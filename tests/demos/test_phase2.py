@@ -60,10 +60,15 @@ def test_receipt_lineage_points_at_the_exact_characters(run):
     assert receipt.evidence.provenance.locator == "line=7"
 
 
-def test_the_live_graph_has_no_stance_edges_yet(run):
-    """The verifier is still a stub (Phase 1), so nothing is 'supported' -- honestly."""
+def test_live_stance_edges_come_only_from_verified_claims(run):
+    """Only claims the verifier settled get a stance edge; agent citations alone never do."""
+    stance = {
+        (d, a["edge_type"])
+        for _, d, a in run.graph.edges(data=True)
+        if a["edge_type"] in (EdgeType.SUPPORTS, EdgeType.CONTRADICTS)
+    }
+    assert stance == {("clm_amount", EdgeType.SUPPORTS), ("clm_fx_rate", EdgeType.SUPPORTS)}
     types = {a["edge_type"] for _, _, a in run.graph.edges(data=True)}
-    assert EdgeType.SUPPORTS not in types and EdgeType.CONTRADICTS not in types
     assert EdgeType.CITES in types
     assert run.graph.has_edge("tc_fx", run.extractions[3].source.id, "produced")
 

@@ -90,7 +90,7 @@ def test_every_trace_node_is_a_graph_node_with_its_payload():
         "trace_id": trace.trace_id,
         "case_id": trace.case_id,
         "proposal_id": trace.proposal.id,
-        "builder": "graph_builder@0.1.0",
+        "builder": "graph_builder@0.2.0",
     }
 
 
@@ -206,11 +206,16 @@ def test_unresolved_conflict_edges_say_so():
     assert flags == {False}
 
 
-def test_stub_verified_live_audit_has_no_stance_edges():
-    """Honesty: agent citations never become support, and the stub verifies nothing."""
+def test_live_audit_stance_edges_come_from_the_verifier_not_the_citations():
+    """Honesty: only a verified claim gets a stance edge, from the evidence it was quoted in.
+
+    ``clm_amount`` (412.5) is supported by its JSON excerpt; ``clm_total`` cites the text
+    excerpt too, but no verifier could settle a free-text value, so it gets no edge.
+    """
     trace, _ = live_audit()
     g = build_graph(trace)
-    assert edges_of(g, EdgeType.SUPPORTS) == set()
+    (amount_ev,) = trace.verification_of("clm_amount").checked_evidence_ids
+    assert {(s, d) for s, d, _ in edges_of(g, EdgeType.SUPPORTS)} == {(amount_ev, "clm_amount")}
     assert edges_of(g, EdgeType.CONTRADICTS) == set()
     cites = {(s, d) for s, d, _ in edges_of(g, EdgeType.CITES)}
     assert ("clm_ghost", GHOST) in cites

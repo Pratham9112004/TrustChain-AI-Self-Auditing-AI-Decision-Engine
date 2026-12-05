@@ -22,12 +22,14 @@ from core.contracts import (
     DecisionProposal,
     Evidence,
     MissingInfo,
+    Omission,
     PolicyResult,
     PolicyRule,
     Source,
     Verdict,
 )
 from core.engine.store import EvidenceStore
+from core.verification.pack import VerificationPack
 
 #: Context fields that stages may fill, each by exactly one stage (checked by the pipeline).
 ARTIFACT_SLOTS = frozenset(
@@ -37,6 +39,7 @@ ARTIFACT_SLOTS = frozenset(
         "unresolved_refs",
         "observations",
         "verifications",
+        "omissions",
         "conflicts",
         "policy_results",
         "missing_info",
@@ -58,6 +61,8 @@ class AuditContext:
     run_id: str
     started_at: datetime
     clock: Callable[[], datetime]
+    #: The domain verification pack for this task kind, if any (selected by the pipeline).
+    pack: VerificationPack | None = None
 
     # ---- artifacts, filled by stages in pipeline order
     sources: tuple[Source, ...] = ()
@@ -65,6 +70,7 @@ class AuditContext:
     unresolved_refs: tuple[str, ...] = ()
     observations: tuple[Claim, ...] = ()
     verifications: tuple[ClaimVerification, ...] = ()
+    omissions: tuple[Omission, ...] = ()
     conflicts: tuple[Conflict, ...] = ()
     policy_results: tuple[PolicyResult, ...] = ()
     missing_info: tuple[MissingInfo, ...] = ()

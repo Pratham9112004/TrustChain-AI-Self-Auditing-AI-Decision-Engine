@@ -21,13 +21,13 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import yaml
 from sqlalchemy import func, insert, select
 
 from core.contracts import BetaPrior, SourceTypePrior, canonical_json
 from core.contracts.hashing import sha256_hex
 from core.storage import Database
 from core.storage import schema as t
+from core.strict_yaml import StrictYamlError, read_strict_yaml
 
 DEFAULT_PRIOR = BetaPrior(alpha=1.0, beta=1.0)
 
@@ -40,23 +40,6 @@ class ResolvedPrior(NamedTuple):
     source_type: str
     prior: BetaPrior
     is_default: bool  # True: no prior was declared for this type
-
-
-class _UniqueKeyLoader(yaml.SafeLoader):
-    """SafeLoader that rejects duplicate mapping keys instead of keeping the last one."""
-
-
-def _construct_mapping(loader: _UniqueKeyLoader, node: yaml.MappingNode) -> dict[Any, Any]:
-    keys: set[Any] = set()
-    for key_node, _ in node.value:
-        key = loader.construct_object(key_node)
-        if key in keys:
-            raise RegistryError(f"duplicate key {key!r} (line {key_node.start_mark.line + 1})")
-        keys.add(key)
-    return loader.construct_mapping(node)
-
-
-_UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
 
 
 def _prior(data: Any, where: str) -> tuple[BetaPrior, str | None]:
@@ -109,11 +92,10 @@ class SourceRegistry:
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> SourceRegistry:
-        text = Path(path).read_text(encoding="utf-8")
         try:
-            data = yaml.load(text, Loader=_UniqueKeyLoader)  # a SafeLoader subclass
-        except yaml.YAMLError as exc:
-            raise RegistryError(f"{path}: not valid YAML: {exc}") from exc
+            data = read_strict_yaml(path)
+        except StrictYamlError as exc:
+            raise RegistryError(str(exc)) from exc
         return cls.from_mapping(data)
 
     # ------------------------------------------------------------------ lookup

@@ -38,6 +38,8 @@ from core.engine.context import ARTIFACT_SLOTS, AuditContext
 from core.engine.stage import Stage, StageContractError
 from core.engine.stages import default_stages
 from core.engine.store import EvidenceStore
+from core.verification.freetext import FreeTextVerifier
+from core.verification.pack import PackRegistry
 
 #: Version of the pipeline mechanics. The stage versions are appended as a fingerprint.
 AUDITOR_VERSION = "0.1.0"
@@ -99,6 +101,7 @@ def component_versions(stages: Sequence[Stage], policy_pack: str) -> ComponentVe
         policy_pack=policy_pack,
         verifier=tag(StepKind.VERIFY_CLAIMS),
         confidence=tag(StepKind.ASSESS_CONFIDENCE),
+        llm=getattr(by_kind.get(StepKind.VERIFY_CLAIMS), "component_tag", None),
     )
 
 
@@ -123,12 +126,14 @@ class AuditPipeline:
         *,
         policy_rules: Sequence[PolicyRule] = (),
         policy_pack: str = "none@0.0.0",
+        packs: PackRegistry | None = None,
         clock: Callable[[], datetime] = _utcnow,
     ) -> None:
         self._stages = tuple(stages)
         check_stages(self._stages)
         self._store = store
         self._policy_rules = tuple(policy_rules)
+        self._packs = packs or PackRegistry()
         self._clock = clock
         self.component_versions = component_versions(self._stages, policy_pack)
 
@@ -139,12 +144,17 @@ class AuditPipeline:
     def audit(self, proposal: DecisionProposal) -> AuditedDecision:
         """Audit one proposal. Same proposal + store + versions => same replay view."""
         proposal_hash = proposal.content_hash()
+        pack = self._packs.for_task(proposal.task.kind)
+        versions = self.component_versions
+        if pack is not None:
+            versions = versions.model_copy(update={"verification_pack": pack.version})
         ctx = AuditContext(
             proposal=proposal,
             proposal_hash=proposal_hash,
             store=self._store,
             policy_rules=self._policy_rules,
-            component_versions=self.component_versions,
+            component_versions=versions,
+            pack=pack,
             run_id=f"run_{uuid.uuid4().hex}",
             started_at=self._clock(),
             clock=self._clock,
@@ -179,13 +189,17 @@ def default_pipeline(
     *,
     policy_rules: Sequence[PolicyRule] = (),
     policy_pack: str = "none@0.0.0",
+    packs: PackRegistry | None = None,
+    free_text: FreeTextVerifier | None = None,
     clock: Callable[[], datetime] = _utcnow,
 ) -> AuditPipeline:
-    """The Phase 1 skeleton: every stage is a stub (see core/engine/stages/)."""
+    """The default stages (see core/engine/stages/). Without ``packs`` the verifier has no
+    field maps or derivations; without ``free_text`` it has no Layer 2."""
     return AuditPipeline(
-        default_stages(),
+        default_stages(free_text=free_text),
         store,
         policy_rules=policy_rules,
         policy_pack=policy_pack,
+        packs=packs,
         clock=clock,
     )

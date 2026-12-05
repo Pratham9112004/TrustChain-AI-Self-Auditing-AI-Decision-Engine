@@ -14,7 +14,7 @@ from api.app import app as default_app
 from api.app import create_app
 from core.contracts import AuditedDecision
 from core.engine import AuditPipeline, StageOutput
-from core.engine.stages import StubClaimVerifier, default_stages
+from core.engine.stages import ClaimVerifier, default_stages
 from tests.engine.builders import claim, fixed_clock, pipeline, proposal, standard_store
 
 SCHEMAS = Path(__file__).resolve().parents[2] / "docs" / "schemas"
@@ -76,12 +76,12 @@ def test_ill_formed_proposals_get_422_with_the_reason(client):
 
 
 def test_an_internal_audit_failure_is_a_500_without_internals(caplog):
-    class ForgetfulVerifier(StubClaimVerifier):
+    class ForgetfulVerifier(ClaimVerifier):
         def run(self, ctx):
             return StageOutput(summary="forgot", updates={"verifications": ()})
 
     stages = default_stages()
-    stages[1] = ForgetfulVerifier()
+    stages[2] = ForgetfulVerifier()
     broken = AuditPipeline(stages, standard_store(), clock=fixed_clock)
     with caplog.at_level(logging.ERROR, logger="api.app"), TestClient(create_app(broken)) as c:
         r = c.post("/audit", json=body(proposal([claim("clm_a", "ev_1")])))

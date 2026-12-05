@@ -1,0 +1,74 @@
+{
+  "case_id": "EXP-E04",
+  "domain": "expense",
+  "task_kind": "expense_reimbursement",
+  "description": "Units: the right number in the wrong currency.",
+  "records": [
+    {
+      "key": "receipt",
+      "adapter": "text",
+      "source_type": "receipt",
+      "issuer": null,
+      "text": "Diner 24\nReceipt no. R-92506\nDate: 2026-11-28\nMerchant: Diner 24\nGuest: J. Doe\nTotal: 99.99 USD\nPaid by card ****4421\n"
+    },
+    {
+      "key": "row",
+      "adapter": "db_row",
+      "table": "expense_claims",
+      "pk_columns": [
+        "claim_id"
+      ],
+      "row": {
+        "claim_id": "EXP-E04",
+        "employee_id": "E-2001",
+        "category": "meals",
+        "amount": 99.99,
+        "currency": "USD",
+        "submitted_at": "2026-11-30"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_amount",
+      "field": "expense.amount",
+      "value": 99.99,
+      "unit": "EUR",
+      "cites": [
+        {
+          "record": "receipt",
+          "contains": "Total:"
+        }
+      ],
+      "gold": "contradicted",
+      "category": "contradiction_unit"
+    },
+    {
+      "id": "clm_currency",
+      "field": "expense.currency",
+      "value": "USD",
+      "cites": [
+        {
+          "record": "row",
+          "pointer": "/currency"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_employee",
+      "field": "expense.employee_id",
+      "value": "E-2001",
+      "cites": [
+        {
+          "record": "row",
+          "pointer": "/employee_id"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    }
+  ],
+  "gold_omissions": []
+}

@@ -9,12 +9,14 @@ only by ID (ADR-004). On construction the trace checks that:
    (``proposal_hash``, ``input_fingerprint``);
 2. every reference the *auditor* makes resolves; every reference the *agent* makes
    either resolves or is listed in ``unresolved_refs`` -- exactly those (ADR-006);
-3. every agent claim is verified exactly once, against all of its resolvable citations;
+3. every agent claim is verified exactly once, against all of its resolvable citations,
+   and every evidence quote a verification rests on re-reads exactly from that evidence;
 4. policy, predictions and conflict resolutions use only auditor observations or
    SUPPORTED agent claims -- never an unverified assertion;
-5. every auditor finding is produced by exactly one audit step, the steps form an
+5. every omission is about a field no agent claim covers, backed by observations of it;
+6. every auditor finding is produced by exactly one audit step, the steps form an
    ordered DAG, and a single final DECIDE step outputs the verdict;
-6. the verdict's blockers equal the blockers recomputed from the graph, so the
+7. the verdict's blockers equal the blockers recomputed from the graph, so the
    verdict's safety rules (see ``verdict.py``) apply to the real findings.
 """
 
@@ -33,6 +35,8 @@ from core.contracts.findings import (
     ClaimVerification,
     Conflict,
     MissingInfo,
+    Omission,
+    UnsupportedReason,
     VerificationStatus,
 )
 from core.contracts.hashing import canonical_json, content_hash
@@ -56,6 +60,7 @@ class StepKind(StrEnum):
     RESOLVE_REFERENCES = "resolve_references"  # fetch the case's sources/evidence from the store
     OBSERVE = "observe"  # auditor reads its own observations from evidence
     VERIFY_CLAIMS = "verify_claims"
+    DETECT_OMISSIONS = "detect_omissions"  # material facts in the case file the agent left out
     DETECT_CONFLICTS = "detect_conflicts"
     EVALUATE_POLICY = "evaluate_policy"
     CHECK_COMPLETENESS = "check_completeness"
@@ -82,6 +87,9 @@ class ComponentVersions(Contract):
     policy_pack: Version = Field(description="Policy pack id@version, e.g. 'loan_basic@1.0.0'.")
     verifier: Version
     confidence: Version
+    verification_pack: Version | None = Field(
+        default=None, description="Domain verification pack id@version, if one was used."
+    )
     extractor: Version | None = None
     risk_model: Version | None = None
     llm: str | None = Field(default=None, description="Model id + prompt version, if used.")
@@ -116,6 +124,7 @@ class EdgeRelation(StrEnum):
     VERIFIES = "verifies"  # verification -> agent claim
     COMPARED_WITH = "compared_with"  # verification -> observation
     CHECKED = "checked"  # verification -> evidence
+    BASED_ON = "based_on"  # omission -> observation
     EVALUATES = "evaluates"  # policy result -> rule
     USES = "uses"  # policy result / prediction -> claim
     INVOLVES = "involves"  # conflict -> claim
@@ -172,6 +181,9 @@ class AuditTrace(Contract):
         default=(), description="Claims the auditor read from evidence itself ('obs_' ids)."
     )
     verifications: tuple[ClaimVerification, ...] = ()
+    omissions: tuple[Omission, ...] = Field(
+        default=(), description="Material facts in the case file the agent did not claim."
+    )
     policy_rules: tuple[PolicyRule, ...] = Field(
         default=(), description="Snapshot of the rules exactly as evaluated."
     )
@@ -198,6 +210,7 @@ class AuditTrace(Contract):
             self.evidence,
             self.observations,
             self.verifications,
+            self.omissions,
             self.policy_rules,
             self.policy_results,
             self.conflicts,
@@ -234,6 +247,8 @@ class AuditTrace(Contract):
             edges.append(Edge(v.id, v.claim_id, r.VERIFIES))
             edges += [Edge(v.id, o, r.COMPARED_WITH) for o in v.observation_ids]
             edges += [Edge(v.id, e, r.CHECKED) for e in v.checked_evidence_ids]
+        for om in self.omissions:
+            edges += [Edge(om.id, o, r.BASED_ON) for o in om.observation_ids]
         for pr in self.policy_results:
             edges.append(Edge(pr.id, pr.rule_id, r.EVALUATES))
             edges += [Edge(pr.id, c, r.USES) for c in pr.claim_ids]
@@ -280,6 +295,7 @@ class AuditTrace(Contract):
             conflicts=self.conflicts,
             missing_info=self.missing_info,
             verifications=self.verifications,
+            omissions=self.omissions,
             unresolved_refs=self.unresolved_refs,
             confidence=self.verdict.confidence,
         )
@@ -329,6 +345,7 @@ class AuditTrace(Contract):
             for c in derivation_cycles(self.observations)
         ]
         errors += self._verification_errors(nodes)
+        errors += self._omission_errors()
         errors += self._usage_errors(nodes)
         errors += self._policy_errors(nodes)
         errors += self._step_errors(nodes)
@@ -378,11 +395,18 @@ class AuditTrace(Contract):
                     f"{sorted(resolvable)}, checked {sorted(v.checked_evidence_ids)}"
                 )
             ungrounded = not claim.is_derived and not resolvable
-            if ungrounded != (v.status is VerificationStatus.UNGROUNDED):
+            if ungrounded != (v.reason is UnsupportedReason.NO_RESOLVABLE_CITATION):
                 errors.append(
-                    f"{v.id}: status {v.status} but claim {claim.id} "
+                    f"{v.id}: reason {v.reason} but claim {claim.id} "
                     f"{'has no' if ungrounded else 'has'} resolvable grounding"
                 )
+            for q in v.citations:
+                ev = nodes.get(q.evidence_id)
+                if isinstance(ev, Evidence) and ev.content[q.start : q.end] != q.quote:
+                    errors.append(
+                        f"{v.id}: quote {q.quote!r} is not {q.evidence_id}"
+                        f"[{q.start}:{q.end}] (fabricated span)"
+                    )
             for oid in v.observation_ids:
                 obs = observations.get(oid)
                 if obs is None:
@@ -395,6 +419,24 @@ class AuditTrace(Contract):
             n = per_claim.get(cid, 0)
             if n != 1:
                 errors.append(f"agent claim {cid} has {n} verifications; it needs exactly 1")
+        return errors
+
+    def _omission_errors(self) -> list[str]:
+        errors: list[str] = []
+        claimed = {c.field for c in self.proposal.claims}
+        observations = {o.id: o for o in self.observations}
+        fields = [om.field for om in self.omissions]
+        errors += [
+            f"field {f} has more than one omission"
+            for f in sorted({f for f in fields if fields.count(f) > 1})
+        ]
+        for om in self.omissions:
+            if om.field in claimed:
+                errors.append(f"{om.id}: the agent does claim {om.field}; it was not omitted")
+            for oid in om.observation_ids:
+                obs = observations.get(oid)
+                if obs is not None and obs.field != om.field:
+                    errors.append(f"{om.id}: {oid} is about {obs.field}, not {om.field}")
         return errors
 
     def _usage_errors(self, nodes: dict[str, BaseModel]) -> list[str]:

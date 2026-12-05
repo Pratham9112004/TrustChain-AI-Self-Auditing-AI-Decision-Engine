@@ -9,15 +9,21 @@ The graph is a *projection* of the trace, never a second source of truth:
 3. the builder then *interprets* auditor findings into edges the brief asks for, each
    carrying ``via`` = the finding it comes from:
 
-   - ``supports``: the evidence a SUPPORTED verification checked -> the agent claim; the
+   - ``supports``: the evidence a SUPPORTED verification rests on -> the agent claim; the
      evidence an observation was read from -> that observation;
-   - ``contradicts``: the evidence a CONTRADICTED verification checked -> the agent claim;
+   - ``contradicts``: the evidence a CONTRADICTED verification rests on -> the agent claim;
      for a conflict, the evidence behind each claim -> every other claim in the conflict
      that disagrees with it (``resolved`` records whether the conflict was settled);
    - ``constrained_by``: each claim a policy result used, and the verdict -> the rule.
 
-Agent citations never become ``supports`` (principle 1). On a trace whose verifier is
-still a stub there are therefore no ``supports``/``contradicts`` edges at all, by design.
+"Rests on" means the evidence behind the decisive finding, not everything the verifier
+checked: the evidence its quotes come from, or the evidence the auditor's observations were
+read from (through derived observations to the readings they were computed from). A claim
+citing one agreeing and one disagreeing excerpt is CONTRADICTED, and only the disagreeing
+excerpt gets the ``contradicts`` edge.
+
+Agent citations never become ``supports`` (principle 1): an UNSUPPORTED claim gets no
+stance edge, whatever it cites.
 
 Outcomes live outside the trace (ADR-009); they are attached as ``out --outcome_of--> vd``
 after ``validate_feedback()`` accepts them.
@@ -147,6 +153,23 @@ def _evidence_basis(
     return list(dict.fromkeys(out))
 
 
+def _observed_evidence(obs_id: str, claims: dict[str, Claim]) -> list[str]:
+    """Evidence an observation was read from; for a derived one, that of its inputs."""
+    obs = claims[obs_id]
+    out = list(obs.evidence_ids)
+    for parent in obs.derived_from:
+        out += _observed_evidence(parent, claims)
+    return out
+
+
+def _decisive_evidence(v: ClaimVerification, claims: dict[str, Claim]) -> list[str]:
+    """The evidence a decisive verification rests on (document order, no dups)."""
+    out = [q.evidence_id for q in v.citations]
+    for o in v.observation_ids:
+        out += _observed_evidence(o, claims)
+    return list(dict.fromkeys(out))
+
+
 def _disagree(conflict: Conflict, a: Claim, b: Claim) -> bool:
     # A value mismatch is about one field: claims with the same value agree with each
     # other. Across fields, every claim in the conflict is inconsistent with the others.
@@ -170,7 +193,7 @@ def _interpret(g: nx.MultiDiGraph, trace: AuditTrace) -> None:
     for v in trace.verifications:
         relation = stance.get(v.status)
         if relation is not None:
-            for ev in v.checked_evidence_ids:
+            for ev in _decisive_evidence(v, claims):
                 _add_edge(g, ev, v.claim_id, relation, via=v.id)
 
     for cf in trace.conflicts:

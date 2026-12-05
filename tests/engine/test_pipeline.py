@@ -17,8 +17,8 @@ from core.engine import (
     component_versions,
 )
 from core.engine.stages import (
+    ClaimVerifier,
     ReferenceResolver,
-    StubClaimVerifier,
     StubConfidence,
     StubDecider,
     TraceAssembler,
@@ -38,7 +38,9 @@ from tests.engine.builders import (
 
 STAGE_ORDER = [
     StepKind.RESOLVE_REFERENCES,
+    StepKind.OBSERVE,
     StepKind.VERIFY_CLAIMS,
+    StepKind.DETECT_OMISSIONS,
     StepKind.DETECT_CONFLICTS,
     StepKind.EVALUATE_POLICY,
     StepKind.CHECK_COMPLETENESS,
@@ -72,7 +74,7 @@ def test_default_pipeline_produces_a_valid_escalation():
 def test_steps_follow_the_fixed_order_and_decide_is_last():
     steps = pipeline().audit(mixed_proposal()).trace.steps
     assert [s.kind for s in steps] == STAGE_ORDER
-    assert [s.order for s in steps] == list(range(1, 8))
+    assert [s.order for s in steps] == list(range(1, len(STAGE_ORDER) + 1))
     assert steps[-1].outputs == (pipeline().audit(mixed_proposal()).verdict.id,)
 
 
@@ -130,22 +132,22 @@ def test_run_times_come_from_the_injected_clock():
 
 def test_component_versions_name_the_stages():
     v = pipeline().component_versions
-    assert v.verifier == "stub_verifier@0.1.0"
+    assert v.verifier == "layered_verifier@1.0.0"
     assert v.confidence == "stub_confidence@0.1.0"
     assert v.policy_pack == "none@0.0.0"
     assert v.auditor.startswith("0.1.0+")
 
 
 def test_any_stage_version_change_changes_the_auditor_version():
-    class NewerVerifier(StubClaimVerifier):
-        version: ClassVar[str] = "0.2.0"
+    class NewerVerifier(ClaimVerifier):
+        version: ClassVar[str] = "1.0.1"
 
     stages = default_stages()
     before = component_versions(stages, "p@1").auditor
-    stages[1] = NewerVerifier()
+    stages[2] = NewerVerifier()
     after = component_versions(stages, "p@1")
     assert after.auditor != before
-    assert after.verifier == "stub_verifier@0.2.0"
+    assert after.verifier == "layered_verifier@1.0.1"
 
 
 def test_missing_components_are_named_none():
@@ -216,7 +218,7 @@ def test_the_last_stage_must_actually_produce_a_trace():
 
 
 def test_an_inconsistent_stage_fails_the_audit_instead_of_emitting_a_bad_trace():
-    class ForgetfulVerifier(StubClaimVerifier):
+    class ForgetfulVerifier(ClaimVerifier):
         def run(self, ctx):
             out = super().run(ctx)
             return StageOutput(
@@ -224,7 +226,7 @@ def test_an_inconsistent_stage_fails_the_audit_instead_of_emitting_a_bad_trace()
             )
 
     stages = default_stages()
-    stages[1] = ForgetfulVerifier()
+    stages[2] = ForgetfulVerifier()
     p = AuditPipeline(stages, standard_store(), clock=fixed_clock)
     with pytest.raises(ValidationError, match="has 0 verifications"):
         p.audit(mixed_proposal())

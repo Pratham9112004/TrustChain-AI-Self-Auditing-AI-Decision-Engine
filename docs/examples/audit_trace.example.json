@@ -202,9 +202,10 @@
       "id": "cv_income",
       "claim_id": "clm_income",
       "status": "supported",
+      "layer": "deterministic",
       "observation_ids": ["obs_salary"],
       "checked_evidence_ids": ["ev_paystub_salary"],
-      "method": "numeric_tolerance",
+      "method": "field_map_match",
       "method_version": "1.0.0",
       "explanation": "The cited paystub states 96,000 USD/year, matching the claim."
     },
@@ -212,17 +213,20 @@
       "id": "cv_monthly_debt",
       "claim_id": "clm_monthly_debt",
       "status": "supported",
+      "layer": "deterministic",
       "observation_ids": ["obs_monthly_debt"],
       "checked_evidence_ids": ["ev_bureau_obligations"],
-      "method": "numeric_tolerance",
+      "method": "field_map_match",
       "method_version": "1.0.0",
       "explanation": "The cited bureau report states 1,450 USD/month, matching the claim."
     },
     {
       "id": "cv_employment",
       "claim_id": "clm_employment",
-      "status": "ungrounded",
-      "method": "numeric_tolerance",
+      "status": "unsupported",
+      "reason": "no_resolvable_citation",
+      "layer": "deterministic",
+      "method": "no_check",
       "method_version": "1.0.0",
       "explanation": "The only cited evidence, ev_employer_letter, does not exist in this case's evidence store."
     }

@@ -26,6 +26,7 @@ from core.contracts.findings import (
     Conflict,
     MissingImpact,
     MissingInfo,
+    Omission,
     VerificationStatus,
 )
 from core.contracts.ids import GraphNodeId, ProposalId, VerdictId
@@ -39,6 +40,7 @@ class BlockerCode(StrEnum):
     UNRESOLVED_CONFLICT = "unresolved_conflict"  # subject: conflict
     BLOCKING_MISSING_INFO = "blocking_missing_info"  # subject: missing info
     CLAIM_CONTRADICTED = "claim_contradicted"  # subject: verification with CONTRADICTED
+    MATERIAL_OMISSION = "material_omission"  # subject: omission (a material fact left out)
     UNRESOLVED_REFERENCE = "unresolved_reference"  # subject: the ID the agent cited
     LOW_CONFIDENCE = "low_confidence"  # subject: none
 
@@ -77,6 +79,7 @@ def compute_blockers(
     conflicts: Iterable[Conflict],
     missing_info: Iterable[MissingInfo],
     verifications: Iterable[ClaimVerification],
+    omissions: Iterable[Omission],
     unresolved_refs: Iterable[str],
     confidence: ConfidenceBreakdown,
 ) -> tuple[Blocker, ...]:
@@ -105,6 +108,7 @@ def compute_blockers(
         for v in verifications
         if v.status is VerificationStatus.CONTRADICTED
     ]
+    out += [Blocker(code=BlockerCode.MATERIAL_OMISSION, subject=o.id) for o in omissions]
     out += [Blocker(code=BlockerCode.UNRESOLVED_REFERENCE, subject=ref) for ref in unresolved_refs]
     if confidence.below_threshold:
         out.append(Blocker(code=BlockerCode.LOW_CONFIDENCE, subject=None))

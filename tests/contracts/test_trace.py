@@ -95,7 +95,10 @@ def test_usable_claims_are_observations_plus_supported_agent_claims(example_trac
 
 
 def test_verification_lookup(example_trace):
-    assert example_trace.verification_of("clm_employment").status.value == "ungrounded"
+    assert example_trace.verification_of("clm_employment").status.value == "unsupported"
+    assert example_trace.verification_of("clm_employment").reason.value == (
+        "no_resolvable_citation"
+    )
     assert example_trace.verification_of("clm_nope") is None
 
 
@@ -222,7 +225,8 @@ def test_observations_must_use_obs_prefix(minimal):
     minimal["observations"][0]["id"] = "clm_sneaky"
     minimal["policy_results"][0]["claim_ids"] = ["clm_sneaky"]
     minimal["verifications"][0]["observation_ids"] = []
-    minimal["verifications"][0]["status"] = "insufficient"
+    minimal["verifications"][0]["status"] = "unsupported"
+    minimal["verifications"][0]["reason"] = "citation_silent"
     minimal["steps"][1]["outputs"] = []
     expect_invalid(minimal, "observations must use the 'obs_' prefix")
 
@@ -262,20 +266,27 @@ def test_verification_must_check_every_resolvable_citation(minimal):
     expect_invalid(minimal, "must check exactly the claim's resolvable citations")
 
 
-def test_ungrounded_status_must_match_grounding(minimal):
+def test_no_resolvable_citation_reason_must_match_grounding(minimal):
     v = minimal["verifications"][0]
-    v.update(status="ungrounded", observation_ids=[], checked_evidence_ids=[])
-    expect_invalid(minimal, "status ungrounded but claim clm_x has resolvable grounding")
+    v.update(
+        status="unsupported",
+        reason="no_resolvable_citation",
+        observation_ids=[],
+        checked_evidence_ids=[],
+    )
+    expect_invalid(
+        minimal, "reason no_resolvable_citation but claim clm_x has resolvable grounding"
+    )
 
 
-def test_claim_with_only_dangling_citations_must_be_ungrounded(minimal):
+def test_claim_with_only_dangling_citations_must_say_so(minimal):
     claim = minimal["proposal"]["claims"][0]
     claim["evidence_ids"] = ["ev_ghost"]
     minimal["proposal"]["evidence_refs"] = ["ev_ghost"]
     minimal["proposal"]["rationale"] = {"text": "x is 10 [clm_x].", "cited_ids": ["clm_x"]}
     minimal["unresolved_refs"] = ["ev_ghost"]
     minimal["verifications"][0]["checked_evidence_ids"] = []
-    expect_invalid(minimal, "status supported but claim clm_x has no resolvable grounding")
+    expect_invalid(minimal, "reason None but claim clm_x has no resolvable grounding")
 
 
 def test_verification_compares_same_field(minimal):
@@ -323,6 +334,7 @@ def test_derived_agent_claim_is_verified_against_derived_observation(minimal):
             "id": "cv_double",
             "claim_id": "clm_double",
             "status": "supported",
+            "layer": "deterministic",
             "observation_ids": ["obs_double"],
             "method": "recompute",
             "method_version": "1.0.0",
@@ -334,15 +346,105 @@ def test_derived_agent_claim_is_verified_against_derived_observation(minimal):
     build(minimal)
 
 
+# ---------------------------------------------------------------------- quotes (principle 9)
+
+
+def _cite_instead_of_observe(trace: dict[str, Any], start: int, end: int, quote: str) -> None:
+    trace["verifications"][0].update(
+        observation_ids=[],
+        citations=[{"evidence_id": "ev_1", "start": start, "end": end, "quote": quote}],
+    )
+
+
+def test_verification_may_rest_on_a_verbatim_quote(minimal):
+    _cite_instead_of_observe(minimal, 8, 10, "10")  # "amount: 10"[8:10]
+    t = build(minimal)
+    assert t.verifications[0].citations[0].quote == "10"
+
+
+def test_fabricated_quote_is_rejected(minimal):
+    _cite_instead_of_observe(minimal, 0, 2, "10")  # the text there is "am"
+    expect_invalid(minimal, r"quote '10' is not ev_1\[0:2\] \(fabricated span\)")
+
+
+def test_quote_past_the_end_of_the_excerpt_is_rejected(minimal):
+    _cite_instead_of_observe(minimal, 9, 11, "10")
+    expect_invalid(minimal, "fabricated span")
+
+
+# ---------------------------------------------------------------------- omissions
+
+
+def _add_omission(trace: dict[str, Any], field: str = "x.flag", obs_field: str = "x.flag") -> None:
+    trace["observations"].append(
+        {"id": "obs_flag", "field": obs_field, "value": True, "evidence_ids": ["ev_1"]}
+    )
+    trace["steps"][1]["outputs"].append("obs_flag")
+    trace["omissions"] = [
+        {
+            "id": "om_flag",
+            "field": field,
+            "observation_ids": ["obs_flag"],
+            "condition": "value == true",
+            "description": "The record raises a flag the agent never mentions.",
+        }
+    ]
+    trace["steps"][2]["outputs"].append("om_flag")
+    vd = trace["verdict"]
+    vd["decision"] = "escalate_to_human"
+    vd["blockers"] = [{"code": "material_omission", "subject": "om_flag"}]
+
+
+def test_material_omission_blocks_and_links_its_observations(minimal):
+    _add_omission(minimal)
+    t = build(minimal)
+    assert [b.code for b in t.compute_blockers()] == [BlockerCode.MATERIAL_OMISSION]
+    assert Edge("om_flag", "obs_flag", EdgeRelation.BASED_ON) in t.references()
+    assert Edge("vd_1", "om_flag", EdgeRelation.BLOCKED_BY) in t.references()
+
+
+def test_omission_blocker_cannot_be_left_out(minimal):
+    _add_omission(minimal)
+    minimal["verdict"]["blockers"] = []
+    expect_invalid(minimal, "verdict misses blocker")
+
+
+def test_omitted_field_must_not_be_claimed(minimal):
+    _add_omission(minimal, field="x.amount", obs_field="x.amount")
+    expect_invalid(minimal, "the agent does claim x.amount; it was not omitted")
+
+
+def test_omission_observations_must_be_about_its_field(minimal):
+    _add_omission(minimal, field="x.flag", obs_field="x.other")
+    expect_invalid(minimal, "obs_flag is about x.other, not x.flag")
+
+
+def test_one_omission_per_field(minimal):
+    _add_omission(minimal)
+    second = {**minimal["omissions"][0], "id": "om_flag2"}
+    minimal["omissions"].append(second)
+    minimal["steps"][2]["outputs"].append("om_flag2")
+    minimal["verdict"]["blockers"].append({"code": "material_omission", "subject": "om_flag2"})
+    expect_invalid(minimal, "field x.flag has more than one omission")
+
+
+def test_omission_must_be_produced_by_a_step(minimal):
+    _add_omission(minimal)
+    minimal["steps"][2]["outputs"].remove("om_flag")
+    expect_invalid(minimal, "om_flag must be output by exactly one step")
+
+
 # ---------------------------------------------------------------------- usage of claims
 
 
-def _make_claim_insufficient(trace: dict[str, Any]) -> None:
-    trace["verifications"][0]["status"] = "insufficient"
+def _make_claim_unsupported(trace: dict[str, Any]) -> None:
+    trace["verifications"][0].update(
+        status="unsupported", reason="citation_silent", observation_ids=[]
+    )
 
 
 def test_policy_cannot_use_unverified_agent_claim(minimal):
-    _make_claim_insufficient(minimal)
+    _make_claim_unsupported(minimal)
     minimal["policy_results"][0]["claim_ids"] = ["clm_x"]
     expect_invalid(minimal, "pr_max_x relies on clm_x")
 
@@ -353,7 +455,7 @@ def test_policy_may_use_supported_agent_claim(minimal):
 
 
 def test_prediction_cannot_use_unverified_agent_claim(minimal):
-    _make_claim_insufficient(minimal)
+    _make_claim_unsupported(minimal)
     minimal["prediction"] = {
         "id": "pred_1",
         "target": "x.event",
@@ -386,7 +488,7 @@ def _add_income_conflict(trace: dict[str, Any], resolved: bool, chosen: str = "o
 
 
 def test_conflict_resolution_cannot_choose_unverified_agent_claim(minimal):
-    _make_claim_insufficient(minimal)
+    _make_claim_unsupported(minimal)
     _add_income_conflict(minimal, resolved=True, chosen="clm_x")
     expect_invalid(minimal, "cf_x relies on clm_x")
 

@@ -16,6 +16,11 @@ dependencies = [
     "uvicorn>=0.30",
 ]
 
+[project.optional-dependencies]
+llm = [
+    "anthropic>=2.17.0",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.0",
@@ -38,7 +43,7 @@ addopts = "-ra --strict-markers"
 filterwarnings = ["error"]  # any warning is a test failure
 
 [tool.coverage.run]
-source = ["core", "plugins", "sdk", "api", "simulator"]
+source = ["core", "plugins", "sdk", "api", "simulator", "evals"]
 branch = true
 
 [tool.coverage.report]

@@ -116,7 +116,8 @@ lets an agent probe the store. *Silently dropping unknown references:* the trace
 longer show what the agent actually claimed.
 **Consequences.** Principle 7 is enforced strictly for the auditor's rationale and
 becomes a recorded finding for the agent's. A claim whose citations all dangle is
-`ungrounded`, and the contract checks that status is used exactly then.
+UNSUPPORTED with reason `no_resolvable_citation` (ADR-019), and the contract checks that
+reason is used exactly then.
 
 ## ADR-007: The verdict gates the proposal; blockers are recomputed, not narrated
 
@@ -213,8 +214,9 @@ doesn't end with the trace assembler. At run time it rejects a stage that return
 it didn't declare. Conflicts run before policy so that a resolved conflict can choose
 the value policy is evaluated on. Blockers come from one shared function,
 `compute_blockers()`, which the decide stage and `AuditTrace` both call. In Phase 1
-every stage except reference resolution is a stub that says so in its step summary.
-The stub confidence is 0.0, so no skeleton verdict can be APPROVE.
+every stage except reference resolution was a stub that said so in its step summary;
+Phase 3 replaced claim verification and added the observe and omission stages
+(ADR-021, ADR-023). The stub confidence is 0.0, so no verdict can be APPROVE yet.
 **Rejected.** *A single `audit()` function:* no seams to replace or test one step, and
 the steps in the trace would be hand-written narration. *A mutable shared blackboard:*
 a stage could overwrite an earlier finding, and outputs couldn't be attributed to a
@@ -324,7 +326,9 @@ node kinds and relations (`AuditTrace.references()`, ADR-004), which explain the
   `structural`. `references()` stays the single definition of the trace's edges.
 - The builder then *interprets auditor findings* into `supports` / `contradicts` /
   `constrained_by` edges, each with `via` = the finding it came from:
-  - a SUPPORTED or CONTRADICTED verification links the evidence it checked to the claim;
+  - a SUPPORTED or CONTRADICTED verification links the evidence its decision rests on to
+    the claim: the evidence its quotes come from, or the evidence behind its observations
+    (through derived observations); not every excerpt it checked;
   - an observation is supported by the evidence it was read from;
   - in a conflict, the evidence behind each member (following derivations) contradicts
     every member that disagrees with it (for a value mismatch, every member with a
@@ -340,9 +344,8 @@ blockers, missing info and tool calls would be lost and the graph could no longe
 the verdict. *Treating citations as support:* the agent would grade itself. *`DiGraph`:*
 two nodes can be linked by several relations (e.g. cites + blocked_by), so a
 `MultiDiGraph` keyed by `(relation, via)` is needed.
-**Consequences.** While the verify stage is a stub (Phase 1), live audits have no
-`supports` or `contradicts` edges at all. A test pins that, and the demo shows real ones on
-the verified example trace. The coarse vocabulary is a lookup table (`core/graph/model.py`),
+**Consequences.** An UNSUPPORTED claim gets no stance edge, whatever it cites; tests pin
+that a live audit's stance edges come only from verified claims. The coarse vocabulary is a lookup table (`core/graph/model.py`),
 so adding a node kind means adding one row.
 
 ## ADR-018: SQLite via SQLAlchemy Core; the trace JSON is the truth, graph tables are an index
@@ -366,3 +369,131 @@ trace's integrity rules.
 **Consequences.** Graphs are stored per trace (global address `(trace_id, node_id)`,
 ADR-003), so a source used by two audits appears in both. Queries across traces are
 deferred. SQLite only, by design for a single-node demo; `make_engine` refuses other URLs.
+
+## ADR-019: Three verification statuses, each UNSUPPORTED with a coded reason
+
+**Context.** Phase 0 had five statuses (supported, contradicted, insufficient,
+ungrounded, not checked), mixing *what the evidence says* with *why the auditor could not
+tell*. The brief asks for SUPPORTED / CONTRADICTED / UNSUPPORTED.
+**Decision.** `VerificationStatus` has exactly those three. Every UNSUPPORTED result
+carries an `UnsupportedReason`: `no_resolvable_citation`, `citation_silent`,
+`citation_other_field`, `ambiguous_excerpt`, `unparseable`, `derivation_unknown`,
+`derivation_input_unsupported`, `derivation_not_recomputable`, `llm_abstained`,
+`llm_citation_invalid`, `llm_malformed_response`. A `ClaimVerification` also records its
+`layer` (deterministic or llm), `method`, `method_version` and `citations` (exact
+`EvidenceQuote` spans). The contract enforces: a reason iff UNSUPPORTED; a decisive status
+rests on observations or quotes; an LLM result has quotes, no observations, and only LLM
+reasons; quotes come only from evidence the verification checked. `AuditTrace` re-reads
+every quote against the evidence content, so a trace with a fabricated span cannot be
+built or loaded.
+**Rejected.** *Keeping five statuses:* the brief's three are what users act on; the
+reason keeps the detail without new statuses. *Free-text reasons:* not countable, so the
+eval could not break results down.
+**Consequences.** UNSUPPORTED alone does not block approval (a claim nobody needs may be
+weak); contradictions and omissions do. Confidence (a later phase) can weigh reasons.
+
+## ADR-020: Verification packs: domain knowledge as validated YAML
+
+**Context.** Checking "412.50 EUR" against a receipt needs to know which line holds the
+total, its unit and its tolerance. That is domain knowledge, and the core must hold none.
+**Decision.** A pack (`plugins/verification_packs/*.yaml`, loaded by
+`core/verification/pack.py`) declares, for some task kinds: field types (number, date,
+entity, boolean, string, text) with unit, tolerance, aliases, boolean vocabulary and
+materiality; a field map per source type (JSON pointer or text regex with a `value`
+group); and declarative derivations (product, quotient, sum, difference, rounding). The
+loader rejects duplicate keys, unknown keys and operators, undeclared fields, options
+that do not fit a field's type, and derivation cycles. A pack is versioned by content
+hash, and the trace records it in `ComponentVersions.verification_pack`. Text rules match
+the *label* (`^Total:`) and capture the rest; reading the value is the matcher's job,
+so an unreadable total is UNPARSEABLE instead of silently unmapped.
+**Rejected.** *Python plugins per domain:* code can hide anything; data can be checked
+and diffed. *Learning the field map:* no data to learn from, and an auditor must be
+explainable. *Expressions (`a * b`) in derivations:* an evaluator is attack surface; four
+operators cover the cases.
+**Consequences.** Two packs ship (expense, loan). A task kind without a pack still gets
+the claim-guided parse and Layer 2, and the step summaries say what was unavailable.
+
+## ADR-021: Layered verification; the auditor's observations vs citations
+
+**Context.** The verifier must not grade the agent by the agent's own labels (ADR-002):
+if the agent says "this excerpt is the total", that label proves nothing.
+**Decision.** A new `observe` stage reads the auditor's *own* observations (`obs_`
+claims) from the whole case file through the field map, and recomputes pack derivations
+from them. The `verify_claims` stage then checks each claim against the evidence it
+cites, first decisive answer wins: (1) no resolvable citation; (2) derived claims, whose
+inputs must be SUPPORTED and whose value is compared with the auditor's derived
+observation; (3) field-map observations of the claim's field in the cited evidence, where
+any contradiction beats any agreement, and an excerpt mapped only to another field is
+`citation_other_field`; (4) a claim-guided parse of unmapped excerpts, recorded as quotes,
+never as observations, because the field label came from the agent; (5) Layer 2 for
+entities, strings, booleans and text still open; (6) UNSUPPORTED with the most specific
+reason. Numbers must match units exactly (no FX is assumed); dates and numbers in
+ambiguous formats (`03/04/2026`, `1.234,50`) are never guessed.
+**Rejected.** *Checking claims against all case evidence:* that is conflict detection, a
+separate finding with its own resolution rules. *Majority vote across citations:* a
+citation that disagrees must not be outvoted. *Letting the LLM see everything:* it would
+be the only gate for numbers that code can check exactly.
+**Consequences.** Most claims are decided deterministically. A lone unrelated number in
+an unmapped excerpt reads as a contradiction (a known weakness, pinned by a test). The
+logic lives in `core/verification/`, and the thin stages in `core/engine/stages/`, so
+`core.verification` never imports the engine.
+
+## ADR-022: The LLM layer: provider interface, cache, MockLLM, validated citations
+
+**Context.** Free text ("Team offsite in Hamburg" vs "Quarterly team offsite, Hamburg")
+needs a model. Models make things up, answers vary between runs, and no API key was
+available when this was built.
+**Decision.** `LLMProvider` is a protocol in the core; `plugins/llm/anthropic.py` is one
+implementation (optional `[llm]` extra, imported lazily, SDK credentials). Every call goes
+through `CachedLLM`, keyed by provider, model and the full request (prompt version
+included), stored in SQLite (`llm_cache`); `replay_only` mode refuses to call out. The
+entailment verifier (`entailment_v1`) sends the claim and only its cited excerpts, marked
+as untrusted data, and asks for JSON with a status and verbatim quotes. The validator
+locates each quote itself; an unknown or uncited evidence ID, a non-verbatim quote, or a
+decisive answer without a quote discards the whole answer (`llm_citation_invalid`). A
+refusal or truncated answer becomes `llm_malformed_response`. The LLM runs only on claims
+the deterministic layer left open, so it can never override it. `MockLLM` abstains by
+default. The provider sends no `temperature`, because current models reject sampling
+parameters; replay rests on the cache, and the request still records temperature 0.
+**Rejected.** *Trusting model offsets:* models miscount; locating the quote is exact.
+*Repairing bad citations:* a repaired answer is no longer the model's. *Server-side model
+fallback on refusals:* the answering model is part of the cache key and the component
+versions, and a silent switch would record an answer under the wrong name.
+**Consequences.** Replays are exact once answers are cached. Without a key, free-text
+claims are UNSUPPORTED (`llm_abstained`), honestly, and the eval says so.
+
+## ADR-023: Omissions: material facts the agent left out, as a blocking finding
+
+**Context.** An agent can be truthful in every claim and still mislead by silence: a
+bureau default, a rejected approval, a minibar bill.
+**Decision.** Packs mark fields material (`always`, or when the observed value meets a
+condition). The resolver now also sweeps the whole case file (`list_evidence(case_id)`,
+never shared reference data), so the auditor observes evidence the agent did not cite.
+A `detect_omissions` stage, after verification, emits one `Omission` (`om_`) per material
+field observed but not claimed, linked to the observations (`based_on`). Each omission is
+an approval blocker (`MATERIAL_OMISSION`). Deterministic only.
+**Rejected.** *An LLM scanning for "anything important":* unbounded, uncheckable, and it
+would make the LLM the only gate. *A missing-info finding:* missing info is what the
+auditor lacks; an omission is what the agent withheld.
+**Consequences.** Recall is bounded by the pack: a material fact the pack does not know
+is never flagged. Claiming the field, even wrongly, is not an omission (it is checked as
+a claim instead).
+
+## ADR-024: The claim-verification eval: labelled before coding, generated report
+
+**Context.** The brief asks for precision and recall on a small labelled set, with limits.
+**Decision.** `evals/claim_verification/cases/` holds 16 cases (65 claims, two domains,
+four gold omissions), written before the verifier and built through the real adapters.
+Each claim has a gold status (the truth, including known-hard cases expected to fail)
+and a planted category. `python -m evals.claim_verification` runs two free-text modes,
+`mock` (the LLM abstains) and `baseline` (a word-overlap heuristic, labelled as a floor),
+and writes `docs/reports/phase3_claim_verification.md`: confusion matrix, per-class
+precision/recall/F1 with Wilson intervals, results by layer/method and by category,
+omission precision/recall, every misclassified claim, and the limits. A test regenerates
+the report and fails if the committed file differs. `--free-text anthropic` runs a real
+model into a separate report.
+**Rejected.** *Hand-written numbers in the README:* they drift. *Tuning rules until the
+set passes:* the set would stop measuring anything. *Scoring reason codes:* gold labels
+carry a category, not a reason; reasons are reported, not scored.
+**Consequences.** The numbers are small-sample and same-author; the report says so
+first. No LLM has been measured yet.

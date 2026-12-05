@@ -1,13 +1,15 @@
 # TrustChain AI: Architecture
 
-> Status: **Phase 2: evidence layer.** The contracts, the staged auditor pipeline, the
-> `@audited` SDK decorator and `POST /audit` run end to end (Phase 1). Phase 2 adds
+> Status: **Phase 3: claim verification.** The contracts, the staged auditor pipeline,
+> the `@audited` SDK decorator and `POST /audit` run end to end (Phase 1). Phase 2 added
 > evidence adapters with re-readable provenance, a SQLite evidence store that keeps raw
-> content, Beta reliability priors per source type, and the evidence graph (NetworkX,
-> persisted to SQLite) with lineage and for/against queries. Every audit stage except
-> reference resolution is still a stub, so every verdict is currently
-> `ESCALATE_TO_HUMAN`. The simulator and UI are the *planned* design. Section 11 shows
-> what exists today.
+> content, Beta reliability priors per source type, and the evidence graph. Phase 3 makes
+> claim verification real: the auditor reads its own observations through domain
+> verification packs, checks every claim in three layers (deterministic matching, an LLM
+> for free text with validated quotes, omitted material facts) and records the method
+> used. Conflicts, policy, completeness, confidence and decide are still stubs, so every
+> verdict is currently `ESCALATE_TO_HUMAN`. The simulator and UI are the *planned*
+> design. Section 11 shows what exists today.
 
 ## 1. What the system does
 
@@ -195,7 +197,9 @@ classDiagram
     }
     class ClaimVerification {
       id: cv_
-      status
+      status + reason
+      layer + method
+      citations (quotes)
     }
     class Conflict {
       id: cf_
@@ -267,7 +271,8 @@ classDiagram
 | `DecisionProposal` | Agent input: `agent_id`, `task`, `proposed_decision`, `claims[]`, `evidence_refs[]`, `tool_calls[]`, `rationale`, `context`. Untrusted; validated only for well-formedness. |
 | `Source`, `Evidence` | Store records. Evidence is a verbatim excerpt with provenance (source ID, locator, extraction method, extractor version, time) and a content hash checked on load. |
 | `Claim` | `field = value`. `clm_` = agent assertion, `obs_` = auditor observation. Observed (cites evidence) or derived (from same-author claims, by a named derivation). |
-| `ClaimVerification` | The auditor's check of one agent claim against the evidence *that claim cites*: `supported`, `contradicted`, `insufficient`, `ungrounded`. |
+| `ClaimVerification` | The auditor's check of one agent claim against the evidence *that claim cites*: `supported`, `contradicted` or `unsupported` (with a coded reason), the `layer` (deterministic / llm) and `method` that decided it, and what it rests on: the auditor's observations or exact quoted spans (ADR-019, ADR-021). |
+| `Omission` | A material fact in the case file (per the verification pack) that no agent claim mentions; based on the auditor's observations; blocks approval (ADR-023). |
 | `Conflict` | Claims (from either party) that cannot all be true; resolved or not. |
 | `MissingInfo` | A field the auditor needed but could not establish (`absent` or only `unverified`). |
 | `PolicyRule`, `PolicyResult` | Declarative rule (field, operator, operand, severity, effects) and its evaluation. |
@@ -337,7 +342,7 @@ flowchart RL
     obsB["obs_income_from_bank ~68k<br/>(derived)"]:::aud --> obsP
     cvI["cv_income SUPPORTED"]:::aud --> clmI
     cvI --> obsS
-    cvE["cv_employment UNGROUNDED"]:::aud --> clmE
+    cvE["cv_employment UNSUPPORTED<br/>(no_resolvable_citation)"]:::aud --> clmE
     cf["cf_income UNRESOLVED"]:::bad --> clmI
     cf --> obsS
     cf --> obsB
@@ -362,17 +367,18 @@ keeps its fine `relation` and gets a coarse `edge_type`:
 
 | node_type | kinds | | edge_type | from |
 |---|---|---|---|---|
-| evidence | `src`, `ev` | | `supports` | auditor findings only: SUPPORTED verification, observation read from evidence |
-| claim | `clm`, `obs` | | `contradicts` | auditor findings only: CONTRADICTED verification, conflicts |
+| evidence | `src`, `ev` | | `supports` | auditor findings only: the evidence a SUPPORTED verification rests on, observation read from evidence |
+| claim | `clm`, `obs` | | `contradicts` | auditor findings only: the evidence a CONTRADICTED verification rests on, conflicts |
 | policy | `rule`, `pr` | | `derived_from` | `excerpt_of`, `derived_from`, an observation's `supported_by` |
 | verdict | `vd` | | `constrained_by` | `evaluates`, `required_by`, plus claim/verdict → rule per policy result |
 | outcome | `out` | | `cites` | what the agent cites (`supported_by` from `clm_`, `references`, rationale) |
-| proposal / finding / step | `prop` `tc` / `cv` `cf` `mi` `pred` / `step` | | `structural` | everything else |
+| proposal / finding / step | `prop` `tc` / `cv` `cf` `mi` `om` `pred` / `step` | | `structural` | everything else |
 
 `supports`/`contradicts`/`constrained_by` edges are *interpretations* added by the
 builder, and each carries `via`: the finding it comes from. The agent can never create
-one by citing something. On a live audit with today's stub verifier there are none. The
-example trace above has them (e.g. `ev_bank_payroll --contradicts--> clm_income` via
+one by citing something: an UNSUPPORTED claim gets none. A verified claim gets them from
+the evidence its decision rests on (its quotes, or the evidence behind its observations),
+not from every excerpt it cites. The example trace above has them (e.g. `ev_bank_payroll --contradicts--> clm_income` via
 `cf_income`).
 
 Queries (`core/graph/queries.py`):
@@ -454,6 +460,9 @@ cross-references, so full validation needs the Python models:
 | Node IDs unique; auditor refs resolve; agent refs resolve or are listed exactly in `unresolved_refs` | ❌ | ✅ |
 | Sources belong to the proposal's case | ❌ | ✅ |
 | Each agent claim verified exactly once, against all its resolvable citations, with same-field observations read from those citations | ❌ | ✅ |
+| A reason exactly when UNSUPPORTED; `no_resolvable_citation` exactly when nothing cited resolved; LLM results quote, never observe | ❌ | ✅ |
+| Every quote is the verbatim text at its offsets in evidence the verification checked | ❌ | ✅ |
+| One omission per material field, never one the agent claimed, based on observations of that field | ❌ | ✅ |
 | Policy, prediction and conflict resolution use only observations or SUPPORTED agent claims | ❌ | ✅ |
 | One result per snapshotted rule; result effect matches the rule | ❌ | ✅ |
 | Derivations acyclic | ❌ | ✅ |
@@ -498,31 +507,39 @@ core/contracts/      ✅ Phase 0: Pydantic contracts, ID scheme, hashing, schema
                         Phase 1: AuditedDecision, shared compute_blockers(), external_refs()
                         Phase 2: Provenance.span (CharSpan / JsonPointerSpan), BetaPrior
 core/engine/         ✅ Phase 1: staged pipeline, AuditContext, case-scoped evidence store
-core/engine/stages/  ⏳ reference resolution is real; verify, conflicts, policy,
-                        completeness, confidence and decide are stubs; observe and predict
-                        are not in the pipeline yet
+core/engine/stages/  ⏳ real: resolve (+ case-file sweep), observe, verify, omissions;
+                        stubs: conflicts, policy, completeness, confidence, decide;
+                        predict is not in the pipeline yet
+core/verification/   ✅ Phase 3: packs, matchers, observations + derivations, layered
+                        verifier, omissions, LLM layer (provider, cache, MockLLM,
+                        citation validator, entailment), lexical baseline
 core/evidence/       ✅ Phase 2: adapter protocol, span checks, SQLite store, SourceRegistry
 core/graph/          ✅ Phase 2: build_graph, lineage, for/against, render, GraphRepository
 core/storage/        ✅ Phase 2: one SQLite database (SQLAlchemy Core tables)
 plugins/policy_packs ⏳ declarative rule sets per task kind
 plugins/adapters     ✅ Phase 2: text document, tool output, DB row, API response
 plugins/source_priors ✅ Phase 2: Beta priors per source type (demo: expense.yaml)
+plugins/verification_packs ✅ Phase 3: expense.yaml, loan.yaml (field maps, tolerances, materiality)
+plugins/llm          ✅ Phase 3: AnthropicProvider (optional [llm] extra)
 sdk/                 ✅ Phase 1: @audited, InProcessAuditor, HttpAuditor (imports only core.contracts)
 api/                 ✅ Phase 1: FastAPI app, POST /audit, GET /health (not wired to GraphRepository yet)
-demos/               ✅ Phase 1: mock agent + skeleton demo; Phase 2: evidence-layer demo
+demos/               ✅ Phase 1: mock agent + skeleton demo; Phase 2: evidence-layer demo;
+                        Phase 3: claim-verification demo
+evals/               ✅ Phase 3: labelled claim-verification set, runner, generated report
 simulator/           ⏳ synthetic world with hidden ground truth
 frontend/            ⏳ trace and evidence-graph viewer
 docs/                ✅ this file, DECISIONS.md, schemas/, examples/
-tests/               ✅ contracts, engine, evidence, graph, plugins, storage, sdk, api,
-                        acceptance, layout and dependency rules
+tests/               ✅ contracts, engine, evidence, verification, evals, graph, plugins,
+                        storage, sdk, api, acceptance, layout and dependency rules
 ```
 
 ### The pipeline (ADR-013)
 
 ```mermaid
 flowchart LR
-    P["DecisionProposal"] --> R["resolve references<br/>(real)"]
-    R --> V["verify claims<br/>(stub)"] --> C["conflicts<br/>(stub)"] --> PO["policy<br/>(stub)"]
+    P["DecisionProposal"] --> R["resolve references<br/>+ sweep case file"]
+    R --> O["observe<br/>(field map + derivations)"] --> V["verify claims<br/>(3 layers)"]
+    V --> OM["omissions"] --> C["conflicts<br/>(stub)"] --> PO["policy<br/>(stub)"]
     PO --> M["missing info<br/>(stub)"] --> CO["confidence<br/>(stub: 0.0)"] --> D["decide<br/>(stub rule)"]
     D --> T["trace assembler<br/>(validates)"] --> AD["AuditedDecision"]
 ```
@@ -534,5 +551,7 @@ runs every check in §8.
 
 Dependency direction (enforced by `tests/test_architecture.py`):
 `core → nothing internal`; `plugins → core`; `sdk → core.contracts`;
-`api → core, plugins`; `simulator → core.contracts`. None of `core`, `plugins`, `sdk`,
-`api` may import `simulator`.
+`api → core, plugins`; `evals → core, plugins`; `simulator → core.contracts`. None of
+`core`, `plugins`, `sdk`, `api`, `evals` may import `simulator`. Inside `core`,
+`core.verification` holds the verification logic and never imports `core.engine`; the
+stages that run it live in `core/engine/stages/`.

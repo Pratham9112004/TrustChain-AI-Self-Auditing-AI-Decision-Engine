@@ -21,7 +21,7 @@ from enum import StrEnum
 
 from core.contracts import EdgeRelation, IdPrefix
 
-GRAPH_BUILDER_VERSION = "graph_builder@0.1.0"
+GRAPH_BUILDER_VERSION = "graph_builder@0.2.0"
 
 
 class NodeType(StrEnum):
@@ -47,6 +47,7 @@ NODE_TYPES: dict[IdPrefix, NodeType] = {
     IdPrefix.PROPOSAL: NodeType.PROPOSAL,
     IdPrefix.TOOL_CALL: NodeType.PROPOSAL,
     IdPrefix.VERIFICATION: NodeType.FINDING,
+    IdPrefix.OMISSION: NodeType.FINDING,
     IdPrefix.CONFLICT: NodeType.FINDING,
     IdPrefix.MISSING_INFO: NodeType.FINDING,
     IdPrefix.PREDICTION: NodeType.FINDING,
@@ -77,6 +78,7 @@ OWNERS: dict[IdPrefix, Owner] = {
         for p in (
             IdPrefix.OBSERVATION,
             IdPrefix.VERIFICATION,
+            IdPrefix.OMISSION,
             IdPrefix.POLICY_RESULT,
             IdPrefix.CONFLICT,
             IdPrefix.MISSING_INFO,

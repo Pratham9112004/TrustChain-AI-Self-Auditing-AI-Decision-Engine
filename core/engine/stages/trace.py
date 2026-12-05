@@ -51,6 +51,7 @@ class TraceAssembler:
             evidence=ctx.evidence,
             observations=ctx.observations,
             verifications=ctx.verifications,
+            omissions=ctx.omissions,
             policy_rules=ctx.policy_rules,
             policy_results=ctx.policy_results,
             conflicts=ctx.conflicts,

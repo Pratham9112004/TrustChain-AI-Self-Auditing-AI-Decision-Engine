@@ -17,12 +17,13 @@ from core.contracts import (
     RuleEffect,
     StepKind,
     ToolCall,
+    UnsupportedReason,
     VerificationStatus,
 )
 from core.engine import StageContractError
 from core.engine.stages import (
+    ClaimVerifier,
     ReferenceResolver,
-    StubClaimVerifier,
     StubCompletenessChecker,
     StubConfidence,
     StubConflictDetector,
@@ -61,7 +62,7 @@ def test_resolver_fetches_cited_evidence_with_its_source():
 
 def test_resolver_lists_unknown_and_cross_case_refs_as_unresolved():
     p = proposal([claim("clm_a", "ev_nope"), claim("clm_b", "ev_other")])
-    out = ReferenceResolver().run(context(p))
+    out = ReferenceResolver(sweep_case_file=False).run(context(p))
     assert out.updates["unresolved_refs"] == ("ev_nope", "ev_other")
     assert out.updates["evidence"] == out.updates["sources"] == ()
     assert "2 agent reference(s) did not resolve" in out.summary
@@ -70,9 +71,25 @@ def test_resolver_lists_unknown_and_cross_case_refs_as_unresolved():
 def test_resolver_resolves_shared_records_and_tool_call_sources():
     tc = ToolCall(id="tc_1", tool="lookup", called_at=T0, status="ok", result_source_ids=("src_1",))
     p = proposal([claim("clm_r", "ev_shared", field="x.rate")], tool_calls=[tc])
-    out = ReferenceResolver().run(context(p))
+    out = ReferenceResolver(sweep_case_file=False).run(context(p))
     assert [s.id for s in out.updates["sources"]] == ["src_1", "src_shared"]
     assert [e.id for e in out.updates["evidence"]] == ["ev_shared"]
+
+
+def test_resolver_sweeps_the_case_file_but_not_other_cases_or_shared_data():
+    p = proposal([claim("clm_a", "ev_nope")])
+    out = ReferenceResolver().run(context(p))
+    assert [e.id for e in out.updates["evidence"]] == ["ev_1"]  # uncited, but this case's
+    assert [s.id for s in out.updates["sources"]] == ["src_1"]
+    assert out.updates["unresolved_refs"] == ("ev_nope",)
+    assert "plus 1 uncited item(s) from the case file" in out.summary
+
+
+def test_resolver_counts_cited_evidence_once_when_swept_again():
+    p = proposal([claim("clm_a", "ev_1")])
+    out = ReferenceResolver().run(context(p))
+    assert [e.id for e in out.updates["evidence"]] == ["ev_1"]
+    assert "uncited" not in out.summary
 
 
 def test_resolver_checks_cited_rules_against_the_policy_snapshot():
@@ -95,6 +112,9 @@ def test_resolver_rejects_a_store_that_loses_provenance():
         def get_evidence(self, evidence_id, case_id):
             return evidence("ev_1")
 
+        def list_evidence(self, case_id):
+            return ()
+
     p = proposal([claim("clm_a", "ev_1")])
     with pytest.raises(StageContractError, match="without its source"):
         ReferenceResolver().run(context(p, BrokenStore()))
@@ -103,7 +123,7 @@ def test_resolver_rejects_a_store_that_loses_provenance():
 # ---------------------------------------------------------------------- verify claims
 
 
-def test_verifier_records_one_verification_per_claim_and_never_supports():
+def test_verifier_records_one_verification_per_claim():
     p = proposal(
         [
             claim("clm_cited", "ev_1"),
@@ -111,29 +131,32 @@ def test_verifier_records_one_verification_per_claim_and_never_supports():
             claim("clm_sum", derived_from=("clm_cited",), derivation="sum_v1"),
         ]
     )
-    out = StubClaimVerifier().run(resolved_ctx(p))
+    out = ClaimVerifier().run(resolved_ctx(p))
     by_claim = {v.claim_id: v for v in out.updates["verifications"]}
     assert set(by_claim) == {"clm_cited", "clm_ghost", "clm_sum"}
-    assert by_claim["clm_cited"].status is VerificationStatus.INSUFFICIENT
-    assert by_claim["clm_cited"].checked_evidence_ids == ("ev_1",)
-    assert by_claim["clm_ghost"].status is VerificationStatus.UNGROUNDED
+    cited = by_claim["clm_cited"]  # no pack: "amount: 10" is read by the claim-guided parse
+    assert cited.status is VerificationStatus.SUPPORTED
+    assert cited.method == "claim_guided_parse"
+    assert [q.quote for q in cited.citations] == ["10"]
+    assert cited.checked_evidence_ids == ("ev_1",)
+    assert by_claim["clm_ghost"].reason is UnsupportedReason.NO_RESOLVABLE_CITATION
     assert by_claim["clm_ghost"].checked_evidence_ids == ()
-    assert by_claim["clm_sum"].status is VerificationStatus.INSUFFICIENT
-    assert "Derived" in by_claim["clm_sum"].explanation
+    assert by_claim["clm_sum"].reason is UnsupportedReason.DERIVATION_UNKNOWN
+    assert "No declared derivation" in by_claim["clm_sum"].explanation
     assert out.inputs == ("clm_cited", "ev_1", "clm_ghost", "clm_sum")
 
 
 def test_verifier_checks_only_the_citations_that_resolved():
     p = proposal([claim("clm_a", "ev_1", "ev_nope")])
-    (v,) = StubClaimVerifier().run(resolved_ctx(p)).updates["verifications"]
-    assert v.status is VerificationStatus.INSUFFICIENT
+    (v,) = ClaimVerifier().run(resolved_ctx(p)).updates["verifications"]
+    assert v.status is VerificationStatus.SUPPORTED
     assert v.checked_evidence_ids == ("ev_1",)
 
 
 def test_verification_ids_are_deterministic():
     p = proposal([claim("clm_a", "ev_1")])
-    a = StubClaimVerifier().run(resolved_ctx(p)).updates["verifications"]
-    b = StubClaimVerifier().run(resolved_ctx(p)).updates["verifications"]
+    a = ClaimVerifier().run(resolved_ctx(p)).updates["verifications"]
+    b = ClaimVerifier().run(resolved_ctx(p)).updates["verifications"]
     assert a == b
     assert a[0].id.startswith("cv_")
 
@@ -215,7 +238,7 @@ def test_decider_keeps_the_proposed_decision_without_blockers(proposed):
 def test_decider_takes_every_finding_as_input():
     p = proposal([claim("clm_a", "ev_1")])
     ctx = resolved_ctx(p)
-    ctx = replace(ctx, **StubClaimVerifier().run(ctx).updates, confidence=confident())
+    ctx = replace(ctx, **ClaimVerifier().run(ctx).updates, confidence=confident())
     out = StubDecider().run(ctx)
     assert out.inputs == ("prop_1", ctx.verifications[0].id)
 

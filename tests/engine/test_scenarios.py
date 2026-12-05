@@ -18,7 +18,7 @@ from core.contracts import (
     Decision,
     Rationale,
     ToolCall,
-    VerificationStatus,
+    UnsupportedReason,
 )
 from tests.engine.builders import (
     T0,
@@ -74,8 +74,9 @@ def test_shared_reference_data_resolves_in_any_case():
 def test_another_cases_evidence_is_unresolved_and_not_leaked_into_the_trace():
     t = audit(proposal([claim("clm_a", "ev_other")])).trace
     assert t.unresolved_refs == ("ev_other",)
-    assert t.evidence == t.sources == ()
-    assert t.verifications[0].status is VerificationStatus.UNGROUNDED
+    assert [e.id for e in t.evidence] == ["ev_1"]  # this case's own file, swept
+    assert [s.id for s in t.sources] == ["src_1"]
+    assert t.verifications[0].reason is UnsupportedReason.NO_RESOLVABLE_CITATION
 
 
 def test_bibliography_only_evidence_is_resolved_too():
@@ -107,11 +108,11 @@ def test_derived_claims_are_never_ungrounded():
             claim("clm_ratio2", derived_from=("clm_ratio",), derivation="double_v1", value=0.6),
         ]
     )
-    statuses = {v.claim_id: v.status for v in audit(p).trace.verifications}
-    assert statuses == {
-        "clm_income": VerificationStatus.INSUFFICIENT,
-        "clm_ratio": VerificationStatus.INSUFFICIENT,
-        "clm_ratio2": VerificationStatus.INSUFFICIENT,
+    reasons = {v.claim_id: v.reason for v in audit(p).trace.verifications}
+    assert reasons == {
+        "clm_income": None,  # supported: "amount: 10" holds the claimed 10
+        "clm_ratio": UnsupportedReason.DERIVATION_UNKNOWN,
+        "clm_ratio2": UnsupportedReason.DERIVATION_UNKNOWN,
     }
 
 
@@ -141,7 +142,8 @@ def test_unicode_and_free_form_context_are_preserved_and_hashed():
     p = proposal([claim("clm_u", "ev_u", field="x.label", value="reçu ✓")])
     p_ctx = p.model_copy(update={"context": {"notes": ["日本語", {"nested": True}]}})
     a, b = audit(p, s), audit(p_ctx, s)
-    assert a.trace.evidence[0].content == "Montant : 412,50 € — reçu n°7 ✓"
+    by_id = {e.id: e for e in a.trace.evidence}
+    assert by_id["ev_u"].content == "Montant : 412,50 € — reçu n°7 ✓"
     assert b.trace.proposal.context == {"notes": ["日本語", {"nested": True}]}
     assert a.trace.proposal_hash != b.trace.proposal_hash
     assert a.trace_id != b.trace_id

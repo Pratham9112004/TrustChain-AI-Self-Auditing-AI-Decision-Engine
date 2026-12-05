@@ -43,6 +43,7 @@ class StubDecider:
             conflicts=ctx.conflicts,
             missing_info=ctx.missing_info,
             verifications=ctx.verifications,
+            omissions=ctx.omissions,
             unresolved_refs=ctx.unresolved_refs,
             confidence=ctx.confidence,
         )
@@ -64,6 +65,7 @@ class StubDecider:
         )
         findings = (
             *ctx.verifications,
+            *ctx.omissions,
             *ctx.conflicts,
             *ctx.policy_results,
             *ctx.missing_info,

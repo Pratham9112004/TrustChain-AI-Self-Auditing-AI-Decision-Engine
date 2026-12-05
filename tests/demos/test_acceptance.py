@@ -12,7 +12,13 @@ from fastapi.testclient import TestClient
 
 from api.app import app as empty_store_app
 from api.app import create_app
-from core.contracts import AuditedDecision, AuditTrace, Decision, VerificationStatus
+from core.contracts import (
+    AuditedDecision,
+    AuditTrace,
+    Decision,
+    UnsupportedReason,
+    VerificationStatus,
+)
 from demos import phase1_skeleton
 from demos.mock_agent import propose, seed_store
 from sdk import HttpAuditor, InProcessAuditor, audited
@@ -52,9 +58,12 @@ def test_trace_is_mostly_empty_and_escalates(results, path):
     assert [e.id for e in t.evidence] == ["ev_receipt_total"]
     assert [s.id for s in t.sources] == ["src_receipt_0001"]
     assert t.unresolved_refs == ("ev_manager_email",)
-    assert {v.claim_id: v.status for v in t.verifications} == {
-        "clm_amount": VerificationStatus.INSUFFICIENT,
-        "clm_manager_ok": VerificationStatus.UNGROUNDED,
+    assert {v.claim_id: (v.status, v.reason) for v in t.verifications} == {
+        "clm_amount": (VerificationStatus.SUPPORTED, None),  # the receipt total, quoted
+        "clm_manager_ok": (
+            VerificationStatus.UNSUPPORTED,
+            UnsupportedReason.NO_RESOLVABLE_CITATION,
+        ),
     }
     assert t.observations == t.conflicts == t.policy_results == t.missing_info == ()
     assert t.verdict.confidence.overall == 0.0

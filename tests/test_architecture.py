@@ -12,7 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-INTERNAL = {"core", "plugins", "sdk", "api", "simulator", "demos", "tests"}
+INTERNAL = {"core", "plugins", "sdk", "api", "simulator", "demos", "tests", "evals"}
 
 #: What each package may import from the project (prefix match on dotted module names).
 ALLOWED: dict[str, set[str]] = {
@@ -24,6 +24,8 @@ ALLOWED: dict[str, set[str]] = {
     "sdk": {"core.contracts", "sdk"},
     # The service wires core and plugins together.
     "api": {"core", "plugins", "api"},
+    # Offline evaluations run the auditor on labelled data; they never see the simulator.
+    "evals": {"core", "plugins", "evals"},
     # The simulator emits contract objects; nothing may import it (it holds ground truth).
     "simulator": {"core.contracts", "simulator"},
 }
@@ -79,6 +81,19 @@ def test_checker_catches_violations():
         "core/graph/queries.py",
         "core/graph/persist.py",
         "core/storage/schema.py",
+        "core/strict_yaml.py",
+        "core/verification/pack.py",
+        "core/verification/matching.py",
+        "core/verification/observe.py",
+        "core/verification/verifier.py",
+        "core/verification/omissions.py",
+        "core/verification/llm/entailment.py",
+        "core/verification/llm/citations.py",
+        "core/verification/llm/cache.py",
+        "plugins/llm/anthropic.py",
+        "plugins/verification_packs/expense.yaml",
+        "plugins/verification_packs/loan.yaml",
+        "evals/claim_verification/dataset.py",
         "plugins/policy_packs",
         "plugins/adapters",
         "plugins/adapters/text_document.py",
@@ -105,3 +120,24 @@ def test_checker_catches_violations():
 )
 def test_repository_layout(path):
     assert (ROOT / path).exists(), f"missing {path}"
+
+
+def test_verification_logic_never_loads_the_engine():
+    """core.verification is logic only; the engine's stages import it, never the reverse.
+
+    Checked in a fresh interpreter, so a type-checking-only import is allowed but a
+    runtime one (which once caused a circular import) is not.
+    """
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, pkgutil, importlib, core.verification as v\n"
+        "for m in pkgutil.walk_packages(v.__path__, 'core.verification.'):\n"
+        "    importlib.import_module(m.name)\n"
+        "print(sorted(n for n in sys.modules if n.startswith('core.engine')))\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=True
+    )
+    assert out.stdout.strip() == "[]"

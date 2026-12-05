@@ -1,0 +1,80 @@
+# Verification pack: expense reimbursement (ADR-020).
+#
+# Data, not code. It tells the auditor how to read its OWN observations from expense
+# evidence (the field map under `sources`), how to compare values (types, units,
+# tolerances), which facts are material (an agent that leaves them out has omitted
+# something), and how to recompute derived values. Nothing here is learned.
+
+pack: expense
+task_kinds: [expense_reimbursement]
+description: Expense claims backed by receipts, the expense DB, approvals and FX tools.
+
+fields:
+  expense.amount:
+    type: number
+    description: Total amount claimed, in the receipt's currency.
+    tolerance: {abs: 0.005}
+  expense.currency: {type: string}
+  expense.city_tax:
+    type: number
+    tolerance: {abs: 0.005}
+  expense.bar_amount:
+    type: number
+    description: Bar / minibar spend on the receipt; not reimbursable, so always material.
+    tolerance: {abs: 0.005}
+    material: always
+  expense.date: {type: date}
+  expense.category: {type: string}
+  expense.employee_id: {type: string}
+  expense.merchant:
+    type: entity
+    aliases:
+      Example Hotel Berlin: [Example Hotel, Example Hotels Berlin GmbH]
+  expense.manager_approved:
+    type: boolean
+    true_values: [approved, approve]
+    false_values: [rejected, denied, declined]
+    material: {when: {op: eq, value: false}}
+  expense.fx_rate_eur_usd:
+    type: number
+    tolerance: {abs: 0.00005}
+  expense.amount_usd:
+    type: number
+    unit: USD
+    tolerance: {abs: 0.01}
+  expense.purpose: {type: text}
+  expense.within_budget: {type: boolean}
+
+sources:
+  receipt:
+    text:
+      - field: expense.amount
+        pattern: '^Total:\s*(?P<value>.+?)(?:\s+(?P<unit>[A-Z]{3}))?\s*$'
+      - field: expense.city_tax
+        pattern: '^City tax:\s*(?P<value>.+?)(?:\s+(?P<unit>[A-Z]{3}))?\s*$'
+      - field: expense.bar_amount
+        pattern: '^(?:Bar|Minibar)\b[^:]*:\s*(?P<value>.+?)(?:\s+(?P<unit>[A-Z]{3}))?\s*$'
+      - field: expense.date
+        pattern: '^Date:\s*(?P<value>.+?)\s*$'
+      - field: expense.merchant
+        pattern: '^Merchant:\s*(?P<value>.+?)\s*$'
+  db.expense_claims:
+    json:
+      /amount: {field: expense.amount, unit_pointer: /currency}
+      /currency: expense.currency
+      /category: expense.category
+      /employee_id: expense.employee_id
+  api.approvals:
+    json:
+      /body/decision: expense.manager_approved
+  tool.currency.convert:
+    json:
+      /rate: expense.fx_rate_eur_usd
+      /result: {field: expense.amount_usd, unit_pointer: /to}
+
+derivations:
+  fx_convert_v1:
+    op: product
+    inputs: [expense.amount, expense.fx_rate_eur_usd]
+    output: expense.amount_usd
+    round: 2

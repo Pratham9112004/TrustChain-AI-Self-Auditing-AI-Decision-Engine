@@ -9,7 +9,9 @@ from core.contracts import (
     ClaimVerification,
     ConfidenceBreakdown,
     Conflict,
+    EvidenceQuote,
     MissingInfo,
+    Omission,
     PolicyResult,
     PolicyRule,
 )
@@ -19,36 +21,116 @@ from core.contracts import (
 CV = {
     "id": "cv_1",
     "claim_id": "clm_x",
+    "layer": "deterministic",
     "method": "exact",
     "method_version": "1",
     "explanation": "e",
 }
+QUOTE = {"evidence_id": "ev_1", "start": 7, "end": 13, "quote": "412.50"}
 
 
 @pytest.mark.parametrize("status", ["supported", "contradicted"])
-def test_decisive_verification_needs_observations(status):
-    with pytest.raises(ValidationError, match=f"{status} needs observation_ids"):
+def test_decisive_verification_needs_observations_or_citations(status):
+    with pytest.raises(ValidationError, match=f"{status} needs observation_ids or citations"):
         ClaimVerification.model_validate({**CV, "status": status})
     ClaimVerification.model_validate({**CV, "status": status, "observation_ids": ["obs_x"]})
+    ClaimVerification.model_validate(
+        {**CV, "status": status, "checked_evidence_ids": ["ev_1"], "citations": [QUOTE]}
+    )
 
 
-def test_ungrounded_verification_checked_nothing():
-    ClaimVerification.model_validate({**CV, "status": "ungrounded"})
-    with pytest.raises(ValidationError, match="had nothing to check"):
+@pytest.mark.parametrize("status", ["supported", "contradicted"])
+def test_decisive_verification_has_no_reason(status):
+    with pytest.raises(ValidationError, match="reason is given exactly when"):
         ClaimVerification.model_validate(
-            {**CV, "status": "ungrounded", "checked_evidence_ids": ["ev_1"]}
+            {**CV, "status": status, "observation_ids": ["obs_x"], "reason": "citation_silent"}
         )
 
 
-def test_insufficient_may_have_no_observation():
+def test_unsupported_needs_a_reason_and_no_grounds():
+    with pytest.raises(ValidationError, match="reason is given exactly when"):
+        ClaimVerification.model_validate({**CV, "status": "unsupported"})
+    with pytest.raises(ValidationError, match="no observations or citations"):
+        ClaimVerification.model_validate(
+            {
+                **CV,
+                "status": "unsupported",
+                "reason": "citation_silent",
+                "observation_ids": ["obs_x"],
+            }
+        )
     ClaimVerification.model_validate(
-        {**CV, "status": "insufficient", "checked_evidence_ids": ["ev_1"]}
+        {
+            **CV,
+            "status": "unsupported",
+            "reason": "citation_silent",
+            "checked_evidence_ids": ["ev_1"],
+        }
     )
+
+
+def test_no_resolvable_citation_checked_nothing():
+    ok = {**CV, "status": "unsupported", "reason": "no_resolvable_citation"}
+    ClaimVerification.model_validate(ok)
+    with pytest.raises(ValidationError, match="had nothing to check"):
+        ClaimVerification.model_validate({**ok, "checked_evidence_ids": ["ev_1"]})
+
+
+def test_llm_layer_uses_citations_not_observations():
+    llm = {**CV, "layer": "llm", "status": "supported", "checked_evidence_ids": ["ev_1"]}
+    ClaimVerification.model_validate({**llm, "citations": [QUOTE]})
+    with pytest.raises(ValidationError, match="citations, not observations"):
+        ClaimVerification.model_validate({**llm, "observation_ids": ["obs_x"]})
+
+
+def test_llm_reasons_belong_to_the_llm_layer():
+    base = {**CV, "status": "unsupported", "checked_evidence_ids": ["ev_1"]}
+    ClaimVerification.model_validate({**base, "layer": "llm", "reason": "llm_abstained"})
+    with pytest.raises(ValidationError, match="needs the LLM layer"):
+        ClaimVerification.model_validate({**base, "reason": "llm_citation_invalid"})
+    with pytest.raises(ValidationError, match="cannot come from the LLM layer"):
+        ClaimVerification.model_validate({**base, "layer": "llm", "reason": "citation_silent"})
+
+
+def test_citations_must_quote_checked_evidence():
+    with pytest.raises(ValidationError, match="quotes evidence it did not check"):
+        ClaimVerification.model_validate({**CV, "status": "supported", "citations": [QUOTE]})
+
+
+def test_evidence_quote_shape():
+    EvidenceQuote.model_validate(QUOTE)
+    with pytest.raises(ValidationError, match="must be after start"):
+        EvidenceQuote.model_validate({**QUOTE, "start": 13})
+    with pytest.raises(ValidationError, match="has 6 characters but spans 5"):
+        EvidenceQuote.model_validate({**QUOTE, "end": 12})
 
 
 def test_verification_targets_agent_claims_only():
     with pytest.raises(ValidationError, match="claim_id"):
-        ClaimVerification.model_validate({**CV, "claim_id": "obs_x", "status": "insufficient"})
+        ClaimVerification.model_validate(
+            {**CV, "claim_id": "obs_x", "status": "unsupported", "reason": "citation_silent"}
+        )
+
+
+# ---------------------------------------------------------------------- omissions
+
+OM = {
+    "id": "om_1",
+    "field": "kyc.sanctions_hit",
+    "observation_ids": ["obs_hit"],
+    "condition": "value == true",
+    "description": "The sanctions screen reports a hit; the agent never mentions it.",
+}
+
+
+def test_omission_needs_unique_observations():
+    Omission.model_validate(OM)
+    with pytest.raises(ValidationError, match="at least 1"):
+        Omission.model_validate({**OM, "observation_ids": []})
+    with pytest.raises(ValidationError, match="duplicate observation ids"):
+        Omission.model_validate({**OM, "observation_ids": ["obs_hit", "obs_hit"]})
+    with pytest.raises(ValidationError, match="id"):
+        Omission.model_validate({**OM, "id": "mi_1"})
 
 
 # ---------------------------------------------------------------------- conflicts

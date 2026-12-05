@@ -120,6 +120,7 @@ def minimal_trace_dict() -> dict[str, Any]:
                 "id": "cv_x",
                 "claim_id": "clm_x",
                 "status": "supported",
+                "layer": "deterministic",
                 "observation_ids": ["obs_x"],
                 "checked_evidence_ids": ["ev_1"],
                 "method": "exact",

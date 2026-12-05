@@ -38,7 +38,7 @@ def test_render_graph_can_summarise_structural_edges():
 def test_render_empty_groups():
     trace, _ = live_audit()
     text = render_graph(build_graph(trace), structural=False)
-    assert "[supports] (0)" in text and "[contradicts] (0)" in text
+    assert "[supports] (1)" in text and "[contradicts] (0)" in text
 
 
 def test_render_lineage():

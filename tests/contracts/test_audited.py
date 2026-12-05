@@ -16,6 +16,7 @@ def test_free_compute_blockers_is_the_trace_definition(example_trace):
         conflicts=t.conflicts,
         missing_info=t.missing_info,
         verifications=t.verifications,
+        omissions=t.omissions,
         unresolved_refs=t.unresolved_refs,
         confidence=t.verdict.confidence,
     )

@@ -13,9 +13,10 @@ plus one evidence ID that does not exist. The audit's graph is saved, then the d
 prints it, traces every claim back to the raw bytes, and lists the evidence for and
 against each claim.
 
-Today the verify stage is a stub, so the live audit has *no* supports/contradicts
-edges: agent citations stay "cited, unverified". ``--example`` shows those edges on the
-hand-written, fully verified example trace.
+This demo runs without a verification pack (see ``demos.phase3_verification`` for one),
+so only the claim-guided parse checks claims: the two numeric claims get ``supports``
+edges from the exact spans quoted, and the rest stay "cited, unverified". ``--example``
+shows the hand-written, fully verified example trace.
 
 Exit code 0 only if every resolvable citation re-reads from raw content, and the stored
 graph index equals the graph rebuilt from the stored trace.
@@ -199,7 +200,7 @@ def _audit_summary(demo: DemoRun) -> str:
     blockers = ", ".join(f"{b.code.value}({b.subject or '-'})" for b in v.blockers) or "none"
     return "\n".join(
         [
-            "== 2. Audit (Phase 1 pipeline over the SQL store)",
+            "== 2. Audit (default pipeline over the SQL store, no verification pack)",
             f"   trace {demo.result.trace_id}: agent proposed {v.proposed_decision.value}, "
             f"verdict {v.decision.value}",
             f"   blockers: {blockers}",

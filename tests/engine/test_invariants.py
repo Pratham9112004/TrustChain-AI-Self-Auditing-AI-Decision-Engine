@@ -28,6 +28,7 @@ from core.contracts import (
     StepKind,
     Task,
     ToolCall,
+    UnsupportedReason,
     VerificationStatus,
 )
 from core.engine import AuditPipeline, InMemoryEvidenceStore, StageOutput
@@ -49,6 +50,8 @@ class World:
     store: InMemoryEvidenceStore
     visible_sources: set[str]
     visible_evidence: dict[str, str]  # evidence id -> source id (resolvable in CASE)
+    case_evidence: dict[str, str]  # evidence id -> source id (owned by CASE: the case file)
+    figures: dict[str, float | None]  # evidence id -> the one number its text holds, if any
     rules: tuple[PolicyRule, ...]
     proposal: DecisionProposal
 
@@ -63,6 +66,8 @@ def make_world(seed: int) -> World:
     store = InMemoryEvidenceStore()
     visible_sources: set[str] = set()
     visible_evidence: dict[str, str] = {}
+    case_evidence: dict[str, str] = {}
+    figures: dict[str, float | None] = {}
     all_evidence: list[str] = []
     all_sources: list[str] = []
     for i in range(rng.randint(0, 5)):
@@ -74,13 +79,22 @@ def make_world(seed: int) -> World:
             visible_sources.add(sid)
         for j in range(rng.randint(0, 3)):
             eid = f"ev_{i}_{j}"
-            store.add_evidence(evidence(eid, sid, content=f"value {i}.{j}"))
+            silent = j == 2  # some excerpts hold no figure at all
+            store.add_evidence(
+                evidence(eid, sid, content="no figure here" if silent else f"value {i}.{j}")
+            )
+            figures[eid] = None if silent else float(f"{i}.{j}")
             all_evidence.append(eid)
             if case in (CASE, None):
                 visible_evidence[eid] = sid
+            if case == CASE:
+                case_evidence[eid] = sid
 
+    # a "clean" world references only what resolves and has no blocking rules, so the
+    # generated cases also reach decisions with no blockers at all
+    clean = rng.random() < 0.2
     ghosts = [f"ev_ghost_{k}" for k in range(3)]
-    citable = all_evidence + ghosts
+    citable = sorted(visible_evidence) if clean else all_evidence + ghosts
     claims: list[Claim] = []
     for k in range(rng.randint(0, 6)):
         if claims and rng.random() < 0.25:
@@ -96,7 +110,10 @@ def make_world(seed: int) -> World:
             )
         else:
             cited = pick(rng, citable, 3)
-            claims.append(Claim(id=f"clm_{k}", field=f"x.f{k}", value=k, evidence_ids=cited))
+            value: float = k
+            if cited and rng.random() < 0.6 and (fig := figures.get(cited[0])) is not None:
+                cited, value = cited[:1], fig  # a claim that may well be true
+            claims.append(Claim(id=f"clm_{k}", field=f"x.f{k}", value=value, evidence_ids=cited))
 
     refs = {e for c in claims for e in c.evidence_ids}
     refs |= set(pick(rng, citable, 2))
@@ -111,18 +128,20 @@ def make_world(seed: int) -> World:
             operand=0,
             severity="hard",
             on_fail="deny",
-            on_missing=rng.choice(["deny", "escalate", "flag"]),
+            on_missing=rng.choice(["flag"] if clean else ["deny", "escalate", "flag"]),
         )
         for r in range(rng.randint(0, 3))
     )
-    rule_pool = [r.id for r in rules] + ["rule_unknown"]
+    rule_pool = [r.id for r in rules] + ([] if clean else ["rule_unknown"])
     tool_calls = tuple(
         ToolCall(
             id=f"tc_{t}",
             tool="fetch",
             called_at=T0,
             status="ok",
-            result_source_ids=tuple(pick(rng, [*all_sources, "src_ghost"], 2)),
+            result_source_ids=tuple(
+                pick(rng, sorted(visible_sources) if clean else [*all_sources, "src_ghost"], 2)
+            ),
         )
         for t in range(rng.randint(0, 2))
     )
@@ -141,7 +160,7 @@ def make_world(seed: int) -> World:
         rationale=Rationale(text="generated", cited_ids=tuple(cites)),
         submitted_at=T0,
     )
-    return World(store, visible_sources, visible_evidence, rules, proposal)
+    return World(store, visible_sources, visible_evidence, case_evidence, figures, rules, proposal)
 
 
 # ---------------------------------------------------------------------- the oracle
@@ -163,7 +182,30 @@ def oracle_sources(w: World) -> list[str]:
     referenced |= {s for t in p.tool_calls for s in t.result_source_ids}
     out = {w.visible_evidence[e] for e in referenced if e in w.visible_evidence}
     out |= {s for s in referenced if s in w.visible_sources}
+    out |= set(w.case_evidence.values())  # the swept case file
     return sorted(out)
+
+
+def oracle_evidence(w: World) -> list[str]:
+    p = w.proposal
+    referenced = set(p.evidence_refs) | set(p.rationale.cited_ids)
+    cited = {e for e in referenced if e in w.visible_evidence}
+    return sorted(cited | set(w.case_evidence))
+
+
+def oracle_verification(w: World, c: Claim) -> tuple[VerificationStatus, UnsupportedReason | None]:
+    """No pack covers task kind 'random', so the verifier can only parse the cited text."""
+    if c.derived_from:
+        return VerificationStatus.UNSUPPORTED, UnsupportedReason.DERIVATION_UNKNOWN
+    cited = [e for e in c.evidence_ids if e in w.visible_evidence]
+    if not cited:
+        return VerificationStatus.UNSUPPORTED, UnsupportedReason.NO_RESOLVABLE_CITATION
+    found = [n for e in cited if (n := w.figures[e]) is not None]
+    if any(n != c.value for n in found):
+        return VerificationStatus.CONTRADICTED, None  # a disagreeing citation is never outvoted
+    if found:
+        return VerificationStatus.SUPPORTED, None
+    return VerificationStatus.UNSUPPORTED, UnsupportedReason.CITATION_SILENT
 
 
 class Confident:
@@ -215,15 +257,19 @@ def test_skeleton_invariants_hold_for_generated_cases(seed):
     # resolution matches the oracle exactly
     assert t.unresolved_refs == oracle_unresolved(w)
     assert [s.id for s in t.sources] == oracle_sources(w)
-    assert all(e.id in w.visible_evidence for e in t.evidence)
+    assert [e.id for e in t.evidence] == oracle_evidence(w)
 
-    # one verification per claim; ungrounded exactly when nothing it cites resolved
+    # one verification per claim, with exactly the status and reason the oracle derives;
+    # every quote is verbatim text of evidence the claim cites
     assert sorted(v.claim_id for v in t.verifications) == sorted(c.id for c in p.claims)
+    contents = {e.id: e.content for e in t.evidence}
     for c in p.claims:
         v = t.verification_of(c.id)
-        ungrounded = not c.derived_from and not set(c.evidence_ids) & set(w.visible_evidence)
-        assert (v.status is VerificationStatus.UNGROUNDED) == ungrounded, (seed, c.id)
-        assert v.status is not VerificationStatus.SUPPORTED
+        assert (v.status, v.reason) == oracle_verification(w, c), (seed, c.id)
+        for q in v.citations:
+            assert q.evidence_id in c.evidence_ids
+            assert contents[q.evidence_id][q.start : q.end] == q.quote
+    assert t.omissions == ()  # no pack, so nothing is known to be material
 
     # one policy result per rule; the skeleton can never approve
     assert sorted(r.rule_id for r in t.policy_results) == sorted(r.id for r in w.rules)
@@ -238,7 +284,12 @@ def test_decision_rule_with_real_confidence(seed):
     """With confidence above the threshold, the only blockers are findings."""
     w = make_world(seed)
     result = run(w, confident=True)
-    expected_blockers = len(oracle_unresolved(w)) + sum(r.on_missing != "flag" for r in w.rules)
+    contradicted = sum(
+        oracle_verification(w, c)[0] is VerificationStatus.CONTRADICTED for c in w.proposal.claims
+    )
+    expected_blockers = (
+        len(oracle_unresolved(w)) + sum(r.on_missing != "flag" for r in w.rules) + contradicted
+    )
     assert len(result.verdict.blockers) == expected_blockers
     if expected_blockers:
         assert result.decision is Decision.ESCALATE_TO_HUMAN
@@ -253,7 +304,8 @@ def test_generated_cases_cover_every_branch_of_interest():
         w = make_world(seed)
         r = run(w, confident=True)
         seen.add(f"decision:{r.decision.value}")
-        seen |= {f"status:{v.status.value}" for v in r.trace.verifications}
+        seen |= {f"reason:{v.reason}" for v in r.trace.verifications}
+        seen |= {f"status:{v.status}" for v in r.trace.verifications}
         seen.add(f"unresolved:{bool(r.trace.unresolved_refs)}")
         seen |= {f"effect:{pr.effect}" for pr in r.trace.policy_results}
         seen |= {f"shared:{s.case_id is None}" for s in r.trace.sources}
@@ -262,8 +314,11 @@ def test_generated_cases_cover_every_branch_of_interest():
         "decision:approve",
         "decision:deny",
         "decision:escalate_to_human",
-        "status:ungrounded",
-        "status:insufficient",
+        "reason:no_resolvable_citation",
+        "reason:citation_silent",
+        "reason:derivation_unknown",
+        "status:supported",
+        "status:contradicted",
         "unresolved:True",
         "unresolved:False",
         "effect:deny",

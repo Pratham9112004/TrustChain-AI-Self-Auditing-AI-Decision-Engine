@@ -29,6 +29,15 @@ class EvidenceStore(Protocol):
         """The evidence if it exists and its source is visible in ``case_id``, else None."""
         ...
 
+    def list_evidence(self, case_id: str) -> tuple[Evidence, ...]:
+        """Every evidence item whose source belongs to ``case_id``, sorted by ID.
+
+        The case file the auditor sweeps for omissions. Shared reference data
+        (``case_id=None``) is excluded: it is visible to every case, but it is not part
+        of this case's record.
+        """
+        ...
+
 
 def _visible(source: Source, case_id: str) -> bool:
     return source.case_id is None or source.case_id == case_id
@@ -108,6 +117,13 @@ class InMemoryEvidenceStore:
             return None
         source = self._sources[evidence.provenance.source_id]
         return evidence if _visible(source, case_id) else None
+
+    def list_evidence(self, case_id: str) -> tuple[Evidence, ...]:
+        return tuple(
+            ev
+            for _, ev in sorted(self._evidence.items())
+            if self._sources[ev.provenance.source_id].case_id == case_id
+        )
 
     def get_raw(self, source_id: str) -> RawContent | None:
         """The raw content of a source, if the store holds it (not case-scoped: for lineage)."""

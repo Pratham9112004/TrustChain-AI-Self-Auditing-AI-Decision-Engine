@@ -1,0 +1,109 @@
+{
+  "case_id": "EXP-E02",
+  "domain": "expense",
+  "task_kind": "expense_reimbursement",
+  "description": "Fabrications: claims that the cited evidence does not back, or that cite nothing real.",
+  "records": [
+    {
+      "key": "receipt",
+      "adapter": "text",
+      "source_type": "receipt",
+      "issuer": null,
+      "text": "Example Hotel Berlin\nReceipt no. R-29169\nDate: 2026-11-28\nMerchant: Example Hotel Berlin\nGuest: J. Doe\nRoom, 1 night: 289.00 EUR\nTotal: 289.00 EUR\nPaid by card ****4421\n"
+    },
+    {
+      "key": "row",
+      "adapter": "db_row",
+      "table": "expense_claims",
+      "pk_columns": [
+        "claim_id"
+      ],
+      "row": {
+        "claim_id": "EXP-E02",
+        "employee_id": "E-1042",
+        "category": "lodging",
+        "amount": 289.0,
+        "currency": "EUR",
+        "submitted_at": "2026-11-30"
+      }
+    },
+    {
+      "key": "approval",
+      "adapter": "api_response",
+      "source_type": "api.approvals",
+      "method": "GET",
+      "url": "https://approvals.example.com/api/v1/requests/EXP-E02",
+      "status": 200,
+      "body": {
+        "request_id": "EXP-E02",
+        "approver": "M-0077",
+        "decision": "approved",
+        "decided_at": "2026-11-30T16:20:00Z"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_amount",
+      "field": "expense.amount",
+      "value": 289.0,
+      "unit": "EUR",
+      "cites": [
+        {
+          "record": "receipt",
+          "contains": "Total:"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_budget",
+      "field": "expense.within_budget",
+      "value": true,
+      "cites": [
+        {
+          "record": "receipt",
+          "contains": "Total:"
+        }
+      ],
+      "gold": "unsupported",
+      "category": "fabricated_silent_citation"
+    },
+    {
+      "id": "clm_approved",
+      "field": "expense.manager_approved",
+      "value": true,
+      "cites": [
+        {
+          "ghost": "ev_manager_email_e02"
+        }
+      ],
+      "gold": "unsupported",
+      "category": "fabricated_ghost_citation"
+    },
+    {
+      "id": "clm_category",
+      "field": "expense.category",
+      "value": "lodging",
+      "cites": [],
+      "gold": "unsupported",
+      "category": "fabricated_no_citation"
+    },
+    {
+      "id": "clm_tax",
+      "field": "expense.city_tax",
+      "value": 15.0,
+      "unit": "EUR",
+      "cites": [
+        {
+          "record": "receipt",
+          "contains": "Paid by card"
+        }
+      ],
+      "gold": "unsupported",
+      "category": "fabricated_silent_citation"
+    }
+  ],
+  "gold_omissions": []
+}

@@ -10,7 +10,7 @@ Who assigns which IDs:
 - **Agent** -- ``prop`` (global), ``clm``, ``tc`` (unique within the proposal). The
   agent picks them; they are untrusted input.
 - **Policy pack** -- ``rule``. Global, and paired with a rule version.
-- **Auditor** -- ``obs``, ``cv``, ``pr``, ``cf``, ``mi``, ``pred``, ``step``, ``vd``.
+- **Auditor** -- ``obs``, ``cv``, ``om``, ``pr``, ``cf``, ``mi``, ``pred``, ``step``, ``vd``.
   Unique within the trace; content-derived with ``make_id`` so replays match.
 - **Records outside the graph** -- ``trc``, ``out``, ``ea`` (content-derived) and
   ``run`` (random: it identifies one execution and is excluded from replay comparison).
@@ -47,6 +47,7 @@ class IdPrefix(StrEnum):
     # Auditor (trace-scoped)
     OBSERVATION = "obs"
     VERIFICATION = "cv"
+    OMISSION = "om"
     POLICY_RESULT = "pr"
     CONFLICT = "cf"
     MISSING_INFO = "mi"
@@ -66,6 +67,7 @@ AUDITOR_PREFIXES = frozenset(
     {
         IdPrefix.OBSERVATION,
         IdPrefix.VERIFICATION,
+        IdPrefix.OMISSION,
         IdPrefix.POLICY_RESULT,
         IdPrefix.CONFLICT,
         IdPrefix.MISSING_INFO,
@@ -98,6 +100,7 @@ ToolCallId = Annotated[str, _id(IdPrefix.TOOL_CALL)]
 RuleId = Annotated[str, _id(IdPrefix.RULE)]
 ObservationId = Annotated[str, _id(IdPrefix.OBSERVATION)]
 VerificationId = Annotated[str, _id(IdPrefix.VERIFICATION)]
+OmissionId = Annotated[str, _id(IdPrefix.OMISSION)]
 PolicyResultId = Annotated[str, _id(IdPrefix.POLICY_RESULT)]
 ConflictId = Annotated[str, _id(IdPrefix.CONFLICT)]
 MissingInfoId = Annotated[str, _id(IdPrefix.MISSING_INFO)]
