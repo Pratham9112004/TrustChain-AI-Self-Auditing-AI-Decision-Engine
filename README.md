@@ -19,9 +19,9 @@ Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design decisions are in
 | # | Deliverable | Status |
 |---|-------------|--------|
 | 1 | Decision engine (APPROVE / DENY / ESCALATE_TO_HUMAN) | Staged pipeline runs end to end (`core/engine`); decide stage is a stub (any blocker → ESCALATE); blockers come from the shared `compute_blockers()` |
-| 2 | Evidence graph | Node/edge model and integrity checks (`AuditTrace.references()`); case-scoped reference resolution is real; NetworkX graph not built |
+| 2 | Evidence graph | NetworkX graph of every audit (`core/graph`): two-level node/edge types, `supports`/`contradicts` only from auditor findings, claim lineage down to re-read raw bytes, evidence for/against; persisted to SQLite. Evidence layer: 4 format adapters with span provenance, SQLite store keeping raw content, Beta reliability priors per source type. Live audits have no stance edges until the verifier is built |
 | 3 | Confidence mechanism | Contract defined; stub stage reports 0.0 (`not_computed`), so nothing is approved yet; scoring not built |
-| 4 | Audit trail | Every audit emits a validated `AuditTrace` (JSON Schema + Pydantic) via SDK and `POST /audit`; no persistence yet |
+| 4 | Audit trail | Every audit emits a validated `AuditTrace` (JSON Schema + Pydantic) via SDK and `POST /audit`; `GraphRepository` stores traces in SQLite and re-validates them on load (the API does not persist yet) |
 | 5 | Outcome feedback | Contract defined (`Outcome`, `validate_feedback`); feedback loop not built |
 | 6 | Error attribution | Contract defined (`ErrorAttribution` judging agent and auditor, party/node-kind rules); attribution logic not built |
 
@@ -42,6 +42,15 @@ in-process and over REST (the script starts its own local server):
 
 ```bash
 uv run python -m demos.phase1_skeleton                # add --show-trace for the full JSON
+```
+
+Run the Phase 2 evidence layer: four raw records (a receipt, a DB row, an API response, a
+tool output) go through the adapters into a SQLite store; the audit's evidence graph is
+printed, and every claim is traced back to the raw bytes:
+
+```bash
+uv run python -m demos.phase2_evidence                # add --example for real supports/contradicts edges
+uv run python -m demos.phase2_evidence --db demo.db   # keep the SQLite database; --json for node-link JSON
 ```
 
 Run the API on its own (`/docs` has the OpenAPI UI):
@@ -73,6 +82,46 @@ result = my_agent("EXP-0001")  # an AuditedDecision, never the raw proposal
 print(result.decision, result.requires_human, [b.code for b in result.verdict.blockers])
 ```
 
+Ingest a document, audit a proposal that cites it, and trace a claim back to the raw text:
+
+```python
+from datetime import UTC, datetime
+
+from core.contracts import Claim, DecisionProposal, Rationale, Task
+from core.engine import default_pipeline
+from core.evidence import SqlEvidenceStore
+from core.graph import GraphRepository, lineage, render_lineage
+from core.storage import Database
+from plugins.adapters import TextDocumentAdapter
+
+now = datetime(2026, 12, 1, tzinfo=UTC)
+adapter = TextDocumentAdapter()
+text = "Hotel Berlin\nTotal: 412.50 EUR\n"
+record = adapter.record(text, source_type="receipt", case_id="EXP-9", received_at=now)
+receipt = adapter.extract(record, extracted_at=now)
+
+with Database() as db:  # or Database.at("evidence.db")
+    store = SqlEvidenceStore(db)
+    store.ingest(receipt)  # re-checks the raw hash and every span
+    total = receipt.by_content("Total:").id
+    proposal = DecisionProposal(
+        id="prop_readme",
+        agent_id="my-agent",
+        agent_version="1.0.0",
+        task=Task(kind="expense_reimbursement", case_id="EXP-9"),
+        proposed_decision="approve",
+        claims=(
+            Claim(id="clm_amount", field="expense.amount", value=412.5, evidence_ids=(total,)),
+        ),
+        evidence_refs=(total,),
+        rationale=Rationale(text="Receipt total [clm_amount].", cited_ids=("clm_amount",)),
+        submitted_at=now,
+    )
+    trace = default_pipeline(store).audit(proposal).trace
+    graph = GraphRepository(db).save(trace)
+    print(render_lineage(lineage(graph, "clm_amount", raw=store)))
+```
+
 Validate the example trace yourself:
 
 ```python
@@ -100,13 +149,16 @@ uv run pytest --cov --cov-report=term-missing   # with line+branch coverage (mak
 
 ```
 core/contracts/     Pydantic v2 data contracts (domain-agnostic)
-core/engine/        auditor pipeline: context, stages, evidence store
-plugins/            policy packs and adapters (later)
+core/engine/        auditor pipeline: context, stages, in-memory evidence store
+core/evidence/      adapter protocol, span checks, SQLite evidence store, source reliability
+core/graph/         evidence graph: build, lineage and for/against queries, rendering, persistence
+core/storage/       the SQLite database (SQLAlchemy Core tables)
+plugins/            format adapters, source priors (YAML); policy packs (later)
 sdk/                agent-side @audited decorator + transports; imports only core.contracts
 api/                FastAPI service: POST /audit, GET /health
-demos/              mock agent and end-to-end demo scripts
+demos/              mock agent and end-to-end demo scripts (phase1_skeleton, phase2_evidence)
 simulator/          synthetic world with hidden ground truth (later)
 frontend/           trace and evidence-graph viewer (later)
 docs/               architecture, ADRs, JSON Schemas, examples
-tests/              contracts, engine, sdk, api, acceptance, layout and dependency rules
+tests/              contracts, engine, evidence, graph, plugins, storage, sdk, api, acceptance, layout
 ```

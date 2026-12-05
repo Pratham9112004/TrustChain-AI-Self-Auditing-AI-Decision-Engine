@@ -12,6 +12,12 @@ from collections.abc import Iterable
 from typing import Protocol
 
 from core.contracts import Evidence, Source
+from core.evidence.adapter import Extraction, RawContent
+from core.evidence.integrity import (
+    EvidenceIntegrityError,
+    check_evidence_against_raw,
+    check_extraction,
+)
 
 
 class EvidenceStore(Protocol):
@@ -31,35 +37,66 @@ def _visible(source: Source, case_id: str) -> bool:
 class InMemoryEvidenceStore:
     """A dict-backed store, enough for the skeleton and for tests.
 
-    Integrity is enforced on insert: evidence must point at a source the store already
-    holds, so an excerpt can never be resolved without its provenance. Re-adding an
+    Integrity is enforced on insert, by the same rules as ``SqlEvidenceStore``: evidence
+    must point at a source the store already holds, so an excerpt can never be resolved
+    without its provenance; an extraction must match its raw content. Re-adding an
     identical record does nothing; reusing an ID for different content is an error.
     """
 
     def __init__(self, sources: Iterable[Source] = (), evidence: Iterable[Evidence] = ()) -> None:
         self._sources: dict[str, Source] = {}
         self._evidence: dict[str, Evidence] = {}
+        self._raw: dict[str, RawContent] = {}  # by content hash
         for s in sources:
             self.add_source(s)
         for e in evidence:
             self.add_evidence(e)
 
+    def ingest(self, extraction: Extraction) -> None:
+        """Store one extraction; all-or-nothing, like the SQL store's transaction."""
+        check_extraction(extraction)
+        source, raw = extraction.source, extraction.raw
+        known_raw = self._raw.get(source.content_hash)
+        if known_raw is not None and known_raw != raw:
+            raise EvidenceIntegrityError(
+                f"raw content {source.content_hash} already stored differently"
+            )
+        self._check_source(source)
+        for ev in extraction.evidence:
+            self._check_evidence(ev, source, raw)
+        self._raw[source.content_hash] = raw
+        self._sources[source.id] = source
+        for ev in extraction.evidence:
+            self._evidence[ev.id] = ev
+
     def add_source(self, source: Source) -> None:
-        existing = self._sources.get(source.id)
-        if existing is not None and existing != source:
-            raise ValueError(f"source {source.id} already exists with different content")
+        self._check_source(source)
         self._sources[source.id] = source
 
     def add_evidence(self, evidence: Evidence) -> None:
-        if evidence.provenance.source_id not in self._sources:
-            raise ValueError(
+        source = self._sources.get(evidence.provenance.source_id)
+        if source is None:
+            raise EvidenceIntegrityError(
                 f"evidence {evidence.id}: unknown source {evidence.provenance.source_id}; "
                 "add the source first"
             )
+        self._check_evidence(evidence, source, self._raw.get(source.content_hash))
+        self._evidence[evidence.id] = evidence
+
+    def _check_source(self, source: Source) -> None:
+        existing = self._sources.get(source.id)
+        if existing is not None and existing != source:
+            raise EvidenceIntegrityError(
+                f"source {source.id} already exists with different content"
+            )
+
+    def _check_evidence(self, evidence: Evidence, source: Source, raw: RawContent | None) -> None:
+        check_evidence_against_raw(evidence, source, raw)
         existing = self._evidence.get(evidence.id)
         if existing is not None and existing != evidence:
-            raise ValueError(f"evidence {evidence.id} already exists with different content")
-        self._evidence[evidence.id] = evidence
+            raise EvidenceIntegrityError(
+                f"evidence {evidence.id} already exists with different content"
+            )
 
     def get_source(self, source_id: str, case_id: str) -> Source | None:
         source = self._sources.get(source_id)
@@ -71,3 +108,8 @@ class InMemoryEvidenceStore:
             return None
         source = self._sources[evidence.provenance.source_id]
         return evidence if _visible(source, case_id) else None
+
+    def get_raw(self, source_id: str) -> RawContent | None:
+        """The raw content of a source, if the store holds it (not case-scoped: for lineage)."""
+        source = self._sources.get(source_id)
+        return self._raw.get(source.content_hash) if source is not None else None

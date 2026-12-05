@@ -251,3 +251,118 @@ inject a `TestClient` as the HTTP client. `opentelemetry-api` is capped below 1.
 because FastAPI 0.165 still calls the `opentelemetry._logs` API that 1.46 deprecated and
 changed; lift the cap when FastAPI catches up. Async agent functions are not supported
 yet.
+
+## ADR-015: Evidence adapters produce re-readable provenance; the store keeps raw content
+
+**Context.** Phase 2 must turn documents, tool outputs, DB rows and API responses into
+normalised Evidence with provenance (source ID, timestamp, content hash, extraction
+method, span), and any claim must trace back to *raw* evidence. Before this phase,
+`Provenance` had only a free-text `locator`, and sources kept a hash but not their content,
+so a lineage could end only at "a document with this hash".
+**Decision.**
+- `Provenance` gains an optional, structured `span`: `CharSpan` (character offsets into a
+  `text/plain` source) or `JsonPointerSpan` (an RFC 6901 pointer into an
+  `application/json` source, whose excerpt is the canonical JSON of the value). Optional so
+  hand-made records stay valid; adapters always set it.
+- The core (`core/evidence/`) defines the `EvidenceAdapter` protocol
+  (`extract(RawRecord, *, extracted_at) -> Extraction`), `make_extraction()` and the
+  consistency rule `extraction_errors()`: the raw text hashes to `Source.content_hash`, and
+  every span re-reads to exactly its excerpt. The four format adapters live in
+  `plugins/adapters/` (text document, tool output, DB row, API response). They know
+  formats, not domains.
+- IDs are content-derived: `src = make_id(case, source_type, raw hash)`,
+  `ev = make_id(src, span, extractor, extractor version)`. `extracted_at` is injected, so a
+  replay reproduces the same records. An adapter's configuration (e.g. text patterns) is
+  part of its version.
+- Both stores (`InMemoryEvidenceStore`, `SqlEvidenceStore`) keep raw content keyed by
+  hash and **re-check every extraction on ingest**. They do not trust the `Extraction`
+  object they are handed. Ingest is all-or-nothing. A hand-added excerpt with a span is
+  re-read if the raw content is known.
+- API responses are stored as an envelope `{request, status, body}`, so the status code is
+  evidence too. Adapters never make network calls.
+
+**Rejected.** *Encoding the span in `locator`* ("chars=120-138"): machines can't check it,
+and the locator is meant for humans. *Storing only hashes and URIs:* lineage could not
+re-read the excerpt, so "trace to raw evidence" would be a pointer, not a check.
+*Canonicalising every raw payload:* the stored raw would no longer be what was received.
+Only `RawRecord.from_json` (for Python values) canonicalises.
+**Consequences.** Raw content is UTF-8 text only; PDFs and other binary sources need an
+extraction step that yields text first (deferred, as is LLM extraction). The JSON Schemas
+gained the span types (regenerated; drift-tested).
+
+## ADR-016: Source reliability is a Beta prior per source type, declared as data
+
+**Context.** The brief asks for a source registry with Beta reliability priors. A single
+`Source` record (one paystub) never recurs, so a Beta per document could never be
+updated by outcomes.
+**Decision.** `SourceRegistry` holds one `BetaPrior(alpha, beta)` per `source_type`,
+loaded from YAML per domain (`plugins/source_priors/*.yaml`). The YAML is strict: duplicate
+keys, unknown keys and non-positive parameters are errors. An undeclared type falls back
+to `Beta(1, 1)`, and the lookup reports `is_default=True`, so a missing prior is never
+shown as a considered one. The registry is versioned by content hash (`priors@<hex>`), and
+snapshots are stored append-only in SQLite. A stored snapshot that no longer hashes to its
+version is refused.
+**Rejected.** *Per `issuer`, or per (type, issuer):* sparser data and more entries for a
+gain we can't measure yet. Revisit once outcomes exist. *Priors in Python code:* domain
+data would leak into code, and the registry couldn't be diffed or versioned.
+**Consequences.** The priors are hand-set assumptions. Everything that prints them says
+"not calibrated" (principle 7). Updating them from outcomes is the feedback phase's job,
+and it will publish new versions, never edit old ones.
+
+## ADR-017: The evidence graph is a two-level projection of the trace; stance comes only from auditor findings
+
+**Context.** The brief names node types Evidence, Claim, Policy, Verdict and Outcome, and
+edges supports, contradicts, derived_from and constrained_by. The trace already has finer
+node kinds and relations (`AuditTrace.references()`, ADR-004), which explain the verdict.
+**Decision.** `build_graph(trace, outcomes)` makes a NetworkX `MultiDiGraph`:
+- Every trace node becomes a graph node with its fine `kind` (ID prefix), a coarse
+  `node_type` (the brief's five plus Proposal, Finding, Step), an `owner` and its JSON
+  payload. Agent references that did not resolve become placeholder nodes
+  (`resolved=False`).
+- Every edge of `references()` becomes a graph edge with its fine `relation` and a coarse
+  `edge_type`: `derived_from`, `constrained_by`, `cites` (agent citations), or
+  `structural`. `references()` stays the single definition of the trace's edges.
+- The builder then *interprets auditor findings* into `supports` / `contradicts` /
+  `constrained_by` edges, each with `via` = the finding it came from:
+  - a SUPPORTED or CONTRADICTED verification links the evidence it checked to the claim;
+  - an observation is supported by the evidence it was read from;
+  - in a conflict, the evidence behind each member (following derivations) contradicts
+    every member that disagrees with it (for a value mismatch, every member with a
+    different value);
+  - each policy result constrains its claims and the verdict by its rule.
+- An agent citation is never `supports` (principle 1). Queries return evidence *for*,
+  *against*, and *cited, unverified*. Lineage walks claim → input claims → evidence →
+  source → raw content and re-reads every span.
+- Outcomes attach as `out --outcome_of--> vd` after `validate_feedback()`.
+
+**Rejected.** *Only the brief's five node types and four edge types:* lossy, since steps,
+blockers, missing info and tool calls would be lost and the graph could no longer explain
+the verdict. *Treating citations as support:* the agent would grade itself. *`DiGraph`:*
+two nodes can be linked by several relations (e.g. cites + blocked_by), so a
+`MultiDiGraph` keyed by `(relation, via)` is needed.
+**Consequences.** While the verify stage is a stub (Phase 1), live audits have no
+`supports` or `contradicts` edges at all. A test pins that, and the demo shows real ones on
+the verified example trace. The coarse vocabulary is a lookup table (`core/graph/model.py`),
+so adding a node kind means adding one row.
+
+## ADR-018: SQLite via SQLAlchemy Core; the trace JSON is the truth, graph tables are an index
+
+**Context.** The graph must persist to SQLite, and stay queryable without becoming a second
+source of truth that can drift from the trace.
+**Decision.** One SQLite database (`core/storage/`) holds the evidence store (raw
+contents, sources, evidence), the prior snapshots, and the graph. `GraphRepository.save()`
+writes, in one transaction, the trace JSON and the `graph_nodes` / `graph_edges` rows
+produced by `build_graph`. `load_trace()` re-validates the JSON (every integrity check,
+including input hashes), so an edited row is detected. `load_graph()` reads the index.
+`verify_index()` rebuilds the graph from the trace and compares. Saving a replay (same
+`replay_view()`, ADR-010) is a no-op that keeps the first run; a different audit under the
+same trace ID is refused. Outcomes are appended, never written into the trace. Records are
+stored as their JSON; timestamps stay ISO strings inside it. The schema is Core `Table`s,
+and in-memory databases share one connection.
+**Rejected.** *The SQLAlchemy ORM:* it would duplicate the frozen Pydantic contracts as
+mutable mapped classes. *A pickled or GraphML graph blob:* not queryable, and unpickling is
+unsafe. *Graph tables as the only record:* they could not be re-validated against the
+trace's integrity rules.
+**Consequences.** Graphs are stored per trace (global address `(trace_id, node_id)`,
+ADR-003), so a source used by two audits appears in both. Queries across traces are
+deferred. SQLite only, by design for a single-node demo; `make_engine` refuses other URLs.

@@ -14,8 +14,9 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import AwareDatetime, Field, StringConstraints, model_validator
 
 from core.contracts.common import (
     CaseId,
@@ -57,10 +58,46 @@ class ExtractionMethod(StrEnum):
     MANUAL = "manual"  # entered by a human reviewer
 
 
+#: RFC 6901 JSON Pointer: '' (the whole document) or '/token/token...' with '~0'/'~1' escapes.
+JSON_POINTER = r"^(/([^~/]|~[01])*)*$"
+
+
+class CharSpan(Contract):
+    """Characters ``[start, end)`` of a text source. ``raw[start:end]`` is the excerpt."""
+
+    kind: Literal["chars"] = "chars"
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> CharSpan:
+        if self.end <= self.start:
+            raise ValueError(f"char span end {self.end} must be after start {self.start}")
+        return self
+
+
+class JsonPointerSpan(Contract):
+    """One value of a JSON source. The excerpt is the canonical JSON of that value."""
+
+    kind: Literal["json_pointer"] = "json_pointer"
+    pointer: Annotated[str, StringConstraints(pattern=JSON_POINTER, max_length=1024)]
+
+
+#: Exactly where in the raw source an excerpt sits, so it can be re-read and re-checked.
+Span = Annotated[CharSpan | JsonPointerSpan, Field(discriminator="kind")]
+
+
 class Provenance(Contract):
     source_id: SourceId
     locator: NonEmptyText = Field(
         description="Location in the source, e.g. 'page=1;line=14' or 'field:gross_pay'."
+    )
+    span: Span | None = Field(
+        default=None,
+        description=(
+            "Machine-checkable position of the excerpt in the raw source. Evidence ingested "
+            "through an adapter always has one; the store re-reads it on ingest."
+        ),
     )
     extraction_method: ExtractionMethod
     extractor: Slug = Field(description="Component that produced the excerpt.")

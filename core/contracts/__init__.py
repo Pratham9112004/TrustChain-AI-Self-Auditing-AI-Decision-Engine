@@ -3,7 +3,16 @@
 from core.contracts.assessment import ConfidenceBreakdown, ConfidenceComponent, Prediction
 from core.contracts.audited import AuditedDecision
 from core.contracts.common import SCHEMA_VERSION, Contract, Decision
-from core.contracts.evidence import Claim, Evidence, ExtractionMethod, Provenance, Source
+from core.contracts.evidence import (
+    CharSpan,
+    Claim,
+    Evidence,
+    ExtractionMethod,
+    JsonPointerSpan,
+    Provenance,
+    Source,
+    Span,
+)
 from core.contracts.feedback import (
     AttributedCause,
     DecisionCorrectness,
@@ -35,6 +44,7 @@ from core.contracts.policy import (
 )
 from core.contracts.proposal import DecisionProposal, Task, ToolCall, ToolCallStatus
 from core.contracts.rationale import Rationale
+from core.contracts.reliability import BetaPrior, SourceTypePrior
 from core.contracts.trace import (
     AuditStep,
     AuditTrace,
@@ -53,8 +63,10 @@ __all__ = [
     "AuditStep",
     "AuditTrace",
     "AuditedDecision",
+    "BetaPrior",
     "Blocker",
     "BlockerCode",
+    "CharSpan",
     "Claim",
     "ClaimVerification",
     "ComponentVersions",
@@ -74,6 +86,7 @@ __all__ = [
     "Evidence",
     "ExtractionMethod",
     "IdPrefix",
+    "JsonPointerSpan",
     "MissingImpact",
     "MissingInfo",
     "MissingReason",
@@ -90,6 +103,8 @@ __all__ = [
     "RuleSeverity",
     "RunInfo",
     "Source",
+    "SourceTypePrior",
+    "Span",
     "StepKind",
     "Task",
     "ToolCall",

@@ -1,0 +1,26 @@
+# Source reliability priors for the expense demo (ADR-016).
+#
+# These are HAND-SET ASSUMPTIONS, not learned values: alpha ~ "times this kind of source
+# was right", beta ~ "times it was wrong", as if we had seen alpha + beta past cases.
+# The feedback phase will update them from outcomes and publish a new version.
+# Source types with no entry fall back to `default` and are reported as such.
+
+default: {alpha: 1, beta: 1}
+
+priors:
+  receipt:
+    alpha: 8
+    beta: 2
+    note: Scanned receipts are usually right but are sometimes misread or altered.
+  db.expense_claims:
+    alpha: 18
+    beta: 2
+    note: Typed in by the employee; validated by the expense system but self-reported.
+  api.approvals:
+    alpha: 19
+    beta: 1
+    note: System of record for manager approvals.
+  tool.currency.convert:
+    alpha: 9
+    beta: 1
+    note: Third-party FX rates; occasionally stale.

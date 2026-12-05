@@ -5,7 +5,17 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from core.contracts import Claim, Evidence, IdPrefix, Source, content_hash
+from core.contracts import (
+    BetaPrior,
+    CharSpan,
+    Claim,
+    Evidence,
+    IdPrefix,
+    JsonPointerSpan,
+    Provenance,
+    Source,
+    content_hash,
+)
 from core.contracts.evidence import derivation_cycles
 from tests.contracts.builders import T0, evidence
 
@@ -94,3 +104,62 @@ def test_derivation_cycles_finds_only_cycle_members():
     ]
     assert derivation_cycles(claims) == ["obs_a", "obs_b", "obs_c"]
     assert derivation_cycles(claims[3:]) == []
+
+
+# ---------------------------------------------------------------- spans (Phase 2)
+
+
+def _provenance(**kw):
+    base = {
+        "source_id": "src_1",
+        "locator": "line=1",
+        "extraction_method": "rule_based",
+        "extractor": "x",
+        "extractor_version": "1",
+        "extracted_at": "2026-12-01T00:00:00Z",
+    }
+    return Provenance.model_validate({**base, **kw})
+
+
+def test_provenance_span_is_optional_and_discriminated():
+    assert _provenance().span is None
+    assert _provenance(span={"kind": "chars", "start": 0, "end": 3}).span == CharSpan(
+        start=0, end=3
+    )
+    assert _provenance(span={"kind": "json_pointer", "pointer": "/a~1b/0"}).span == (
+        JsonPointerSpan(pointer="/a~1b/0")
+    )
+
+
+@pytest.mark.parametrize(
+    "span",
+    [
+        {"kind": "chars", "start": 3, "end": 3},
+        {"kind": "chars", "start": -1, "end": 3},
+        {"kind": "chars", "start": 0},
+        {"kind": "json_pointer", "pointer": "a"},
+        {"kind": "json_pointer", "pointer": "/a~2"},
+        {"kind": "json_pointer", "pointer": "/a~"},
+        {"kind": "lines", "start": 0, "end": 1},
+        {"start": 0, "end": 1},
+    ],
+)
+def test_malformed_spans_are_rejected(span):
+    with pytest.raises(ValidationError):
+        _provenance(span=span)
+
+
+def test_json_pointer_accepts_root_and_empty_tokens():
+    for pointer in ("", "/", "//", "/~0~1"):
+        assert JsonPointerSpan(pointer=pointer).pointer == pointer
+
+
+def test_beta_prior():
+    prior = BetaPrior(alpha=8, beta=2)
+    assert prior.mean == pytest.approx(0.8)
+    assert prior.strength == 10
+    assert str(prior) == "Beta(8, 2)"
+    assert str(BetaPrior(alpha=0.5, beta=1.5)) == "Beta(0.5, 1.5)"
+    for bad in ({"alpha": 0, "beta": 1}, {"alpha": 1, "beta": -1}):
+        with pytest.raises(ValidationError):
+            BetaPrior(**bad)

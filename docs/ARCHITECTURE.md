@@ -1,10 +1,13 @@
 # TrustChain AI: Architecture
 
-> Status: **Phase 1: end-to-end skeleton.** The contracts, the staged auditor pipeline,
-> the `@audited` SDK decorator and `POST /audit` run end to end. Every stage except
+> Status: **Phase 2: evidence layer.** The contracts, the staged auditor pipeline, the
+> `@audited` SDK decorator and `POST /audit` run end to end (Phase 1). Phase 2 adds
+> evidence adapters with re-readable provenance, a SQLite evidence store that keeps raw
+> content, Beta reliability priors per source type, and the evidence graph (NetworkX,
+> persisted to SQLite) with lineage and for/against queries. Every audit stage except
 > reference resolution is still a stub, so every verdict is currently
-> `ESCALATE_TO_HUMAN`. Plugins, simulator and UI are the *planned* design. Section 11
-> shows what exists today.
+> `ESCALATE_TO_HUMAN`. The simulator and UI are the *planned* design. Section 11 shows
+> what exists today.
 
 ## 1. What the system does
 
@@ -302,7 +305,7 @@ Every ID is `<prefix>_<body>`. The prefix says what the node is **and who may mi
 
 Every record in the trace is a node. Edges are not stored separately: they come from the
 ID references inside the nodes, and `AuditTrace.references()` is the single definition.
-(The engine phase will load them into NetworkX.)
+`core/graph/build_graph()` loads them into a NetworkX `MultiDiGraph` (ADR-017).
 
 | Edge | From → To |
 |---|---|
@@ -351,6 +354,62 @@ flowchart RL
 
 From the verdict you can walk back along the edges to the exact excerpt in a source
 document that drove each finding, and see which party asserted what.
+
+### 6.1 The graph in NetworkX: two levels of labels
+
+Each node keeps its fine `kind` (the ID prefix) and gets a coarse `node_type`. Each edge
+keeps its fine `relation` and gets a coarse `edge_type`:
+
+| node_type | kinds | | edge_type | from |
+|---|---|---|---|---|
+| evidence | `src`, `ev` | | `supports` | auditor findings only: SUPPORTED verification, observation read from evidence |
+| claim | `clm`, `obs` | | `contradicts` | auditor findings only: CONTRADICTED verification, conflicts |
+| policy | `rule`, `pr` | | `derived_from` | `excerpt_of`, `derived_from`, an observation's `supported_by` |
+| verdict | `vd` | | `constrained_by` | `evaluates`, `required_by`, plus claim/verdict → rule per policy result |
+| outcome | `out` | | `cites` | what the agent cites (`supported_by` from `clm_`, `references`, rationale) |
+| proposal / finding / step | `prop` `tc` / `cv` `cf` `mi` `pred` / `step` | | `structural` | everything else |
+
+`supports`/`contradicts`/`constrained_by` edges are *interpretations* added by the
+builder, and each carries `via`: the finding it comes from. The agent can never create
+one by citing something. On a live audit with today's stub verifier there are none. The
+example trace above has them (e.g. `ev_bank_payroll --contradicts--> clm_income` via
+`cf_income`).
+
+Queries (`core/graph/queries.py`):
+
+- `lineage(graph, claim, raw=store, registry=...)`: claim → input claims (recursively)
+  → evidence (span, extractor) → source (type, issuer, hash, reliability prior) → **raw
+  content**, re-read through the span and checked against the excerpt and the source hash.
+- `evidence_for_against(graph, claim)`: evidence *for* and *against* (auditor findings
+  only), and what the agent *cited* that is not established either way.
+
+### 6.2 The evidence layer
+
+```mermaid
+flowchart LR
+    RAW["raw record<br/>(text, tool output,<br/>DB row, API response)"] --> AD["format adapter<br/>(plugins/adapters)"]
+    AD --> X["Extraction<br/>Source + raw + Evidence<br/>(span per excerpt)"]
+    X -->|"re-checked:<br/>raw hash, every span"| ST[("SQLite evidence store<br/>raw_contents, sources, evidence")]
+    ST --> RES["auditor: resolve references"]
+    RES --> TR["AuditTrace"] --> GR["GraphRepository<br/>trace JSON + graph index"]
+    PRI["source priors (YAML)<br/>Beta per source_type"] --> REG["SourceRegistry<br/>(versioned snapshots)"]
+    GR --> Q["lineage / for-against"]
+    ST -. "raw content" .-> Q
+    REG -. "priors" .-> Q
+```
+
+- **Adapters** (ADR-015) turn one raw record into one `Source` plus `Evidence` excerpts.
+  Every excerpt has a `span` that re-reads it from the raw payload: character offsets for
+  text, a JSON Pointer for JSON. IDs are content-derived, and `extracted_at` is injected,
+  so replays match.
+- **Stores** keep the raw content and re-check every extraction on ingest (all-or-nothing).
+  The in-memory and SQLite stores pass one shared conformance suite, and the auditor gives
+  identical audits over either.
+- **Source reliability** (ADR-016): one `Beta(alpha, beta)` prior per source type, declared
+  in YAML, versioned, with an explicit default for undeclared types. These are assumptions,
+  not calibrated probabilities, until the feedback phase updates them.
+- **Persistence** (ADR-018): the trace JSON is the truth (re-validated on load); the graph
+  tables are an index (`verify_index` rebuilds and compares). Outcomes are appended.
 
 ## 7. Verdict rules
 
@@ -437,19 +496,25 @@ cross-references, so full validation needs the Python models:
 ```
 core/contracts/      ✅ Phase 0: Pydantic contracts, ID scheme, hashing, schema export
                         Phase 1: AuditedDecision, shared compute_blockers(), external_refs()
+                        Phase 2: Provenance.span (CharSpan / JsonPointerSpan), BetaPrior
 core/engine/         ✅ Phase 1: staged pipeline, AuditContext, case-scoped evidence store
 core/engine/stages/  ⏳ reference resolution is real; verify, conflicts, policy,
                         completeness, confidence and decide are stubs; observe and predict
                         are not in the pipeline yet
+core/evidence/       ✅ Phase 2: adapter protocol, span checks, SQLite store, SourceRegistry
+core/graph/          ✅ Phase 2: build_graph, lineage, for/against, render, GraphRepository
+core/storage/        ✅ Phase 2: one SQLite database (SQLAlchemy Core tables)
 plugins/policy_packs ⏳ declarative rule sets per task kind
-plugins/adapters     ⏳ documents/APIs → Sources + Evidence
+plugins/adapters     ✅ Phase 2: text document, tool output, DB row, API response
+plugins/source_priors ✅ Phase 2: Beta priors per source type (demo: expense.yaml)
 sdk/                 ✅ Phase 1: @audited, InProcessAuditor, HttpAuditor (imports only core.contracts)
-api/                 ✅ Phase 1: FastAPI app, POST /audit, GET /health (no trace store yet)
-demos/               ✅ Phase 1: throwaway mock agent + skeleton demo (SDK and REST)
+api/                 ✅ Phase 1: FastAPI app, POST /audit, GET /health (not wired to GraphRepository yet)
+demos/               ✅ Phase 1: mock agent + skeleton demo; Phase 2: evidence-layer demo
 simulator/           ⏳ synthetic world with hidden ground truth
 frontend/            ⏳ trace and evidence-graph viewer
 docs/                ✅ this file, DECISIONS.md, schemas/, examples/
-tests/               ✅ contracts, engine, sdk, api, acceptance, layout and dependency rules
+tests/               ✅ contracts, engine, evidence, graph, plugins, storage, sdk, api,
+                        acceptance, layout and dependency rules
 ```
 
 ### The pipeline (ADR-013)

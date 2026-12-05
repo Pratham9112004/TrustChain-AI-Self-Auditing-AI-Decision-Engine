@@ -94,6 +94,34 @@
       "title": "BlockerCode",
       "type": "string"
     },
+    "CharSpan": {
+      "additionalProperties": false,
+      "description": "Characters ``[start, end)`` of a text source. ``raw[start:end]`` is the excerpt.",
+      "properties": {
+        "kind": {
+          "const": "chars",
+          "default": "chars",
+          "title": "Kind",
+          "type": "string"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "exclusiveMinimum": 0,
+          "title": "End",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "CharSpan",
+      "type": "object"
+    },
     "Claim": {
       "additionalProperties": false,
       "properties": {
@@ -692,6 +720,29 @@
       "title": "ExtractionMethod",
       "type": "string"
     },
+    "JsonPointerSpan": {
+      "additionalProperties": false,
+      "description": "One value of a JSON source. The excerpt is the canonical JSON of that value.",
+      "properties": {
+        "kind": {
+          "const": "json_pointer",
+          "default": "json_pointer",
+          "title": "Kind",
+          "type": "string"
+        },
+        "pointer": {
+          "maxLength": 1024,
+          "pattern": "^(/([^~/]|~[01])*)*$",
+          "title": "Pointer",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pointer"
+      ],
+      "title": "JsonPointerSpan",
+      "type": "object"
+    },
     "JsonValue": {},
     "MissingImpact": {
       "enum": [
@@ -1016,6 +1067,33 @@
           "minLength": 1,
           "title": "Locator",
           "type": "string"
+        },
+        "span": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "chars": "#/$defs/CharSpan",
+                  "json_pointer": "#/$defs/JsonPointerSpan"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/CharSpan"
+                },
+                {
+                  "$ref": "#/$defs/JsonPointerSpan"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Machine-checkable position of the excerpt in the raw source. Evidence ingested through an adapter always has one; the store re-reads it on ingest.",
+          "title": "Span"
         },
         "extraction_method": {
           "$ref": "#/$defs/ExtractionMethod"
