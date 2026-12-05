@@ -95,6 +95,16 @@ def test_checker_catches_violations():
         "plugins/verification_packs/loan.yaml",
         "evals/claim_verification/dataset.py",
         "plugins/policy_packs",
+        "plugins/policy_packs/expense.yaml",
+        "plugins/policy_packs/loan.yaml",
+        "plugins/source_priors/loan.yaml",
+        "core/conflicts/detect.py",
+        "core/policy/pack.py",
+        "core/policy/evaluate.py",
+        "core/policy/missing.py",
+        "core/verification/usable.py",
+        "demos/phase4_policy.py",
+        "docs/PHASE4_DECISIONS.md",
         "plugins/adapters",
         "plugins/adapters/text_document.py",
         "plugins/adapters/tool_output.py",
@@ -122,8 +132,10 @@ def test_repository_layout(path):
     assert (ROOT / path).exists(), f"missing {path}"
 
 
-def test_verification_logic_never_loads_the_engine():
-    """core.verification is logic only; the engine's stages import it, never the reverse.
+@pytest.mark.parametrize("package", ["core.verification", "core.conflicts", "core.policy"])
+def test_audit_logic_never_loads_the_engine(package):
+    """Verification, conflict and policy logic only; the engine's stages import them,
+    never the reverse.
 
     Checked in a fresh interpreter, so a type-checking-only import is allowed but a
     runtime one (which once caused a circular import) is not.
@@ -132,8 +144,8 @@ def test_verification_logic_never_loads_the_engine():
     import sys
 
     code = (
-        "import sys, pkgutil, importlib, core.verification as v\n"
-        "for m in pkgutil.walk_packages(v.__path__, 'core.verification.'):\n"
+        f"import sys, pkgutil, importlib, {package} as v\n"
+        f"for m in pkgutil.walk_packages(v.__path__, '{package}.'):\n"
         "    importlib.import_module(m.name)\n"
         "print(sorted(n for n in sys.modules if n.startswith('core.engine')))\n"
     )

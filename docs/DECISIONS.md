@@ -123,8 +123,9 @@ reason is used exactly then.
 
 **Context.** Principles 3 and 4: hard policy is never overridden, and the system abstains
 when unsure. The auditor must not become a second decision-maker (ADR-002).
-**Decision.** Blockers (policy deny/escalate, unresolved conflict, blocking missing
-info, contradicted claim, unresolved reference, low confidence) are computed from the
+**Decision.** Blockers (policy deny/escalate, unresolved conflict, an agent claim
+outweighed in a resolved conflict (ADR-026), blocking missing info, contradicted claim,
+material omission, unresolved reference, low confidence) are computed from the
 graph by `compute_blockers()`, and the verdict must list exactly those. The `Verdict`
 contract then enforces:
 APPROVE only if the agent proposed APPROVE and there are no blockers; DENY only if the
@@ -141,7 +142,7 @@ the proposal's reasoning was built on a misreading.
 ## ADR-008: Policy rules are declarative data, evaluated only on usable claims
 
 **Decision.** A rule is `(field, operator, operand, severity, on_fail, on_missing)` with a
-fixed operator set, validated on creation (a hard rule can't merely flag, a soft rule
+fixed operator set (Phase 4 generalised this into five rule kinds, ADR-025), validated on creation (a hard rule can't merely flag, a soft rule
 can't deny, numeric operators need numeric operands). Rules ship in versioned policy
 packs (`plugins/policy_packs`) and are snapshotted into each trace with exactly one result
 per rule. A result may cite only auditor observations or SUPPORTED agent claims; the same
@@ -216,7 +217,8 @@ the value policy is evaluated on. Blockers come from one shared function,
 `compute_blockers()`, which the decide stage and `AuditTrace` both call. In Phase 1
 every stage except reference resolution was a stub that said so in its step summary;
 Phase 3 replaced claim verification and added the observe and omission stages
-(ADR-021, ADR-023). The stub confidence is 0.0, so no verdict can be APPROVE yet.
+(ADR-021, ADR-023); Phase 4 replaced conflicts, policy and missing information
+(ADR-028). The stub confidence is 0.0, so no verdict can be APPROVE yet.
 **Rejected.** *A single `audit()` function:* no seams to replace or test one step, and
 the steps in the trace would be hand-written narration. *A mutable shared blackboard:*
 a stage could overwrite an earlier finding, and outputs couldn't be attributed to a
@@ -497,3 +499,108 @@ set passes:* the set would stop measuring anything. *Scoring reason codes:* gold
 carry a category, not a reason; reasons are reported, not scored.
 **Consequences.** The numbers are small-sample and same-author; the report says so
 first. No LLM has been measured yet.
+
+## ADR-025: Policy packs: five generic rule kinds, three outcomes, evaluated per world
+
+**Context.** The brief asks for policy packs in YAML with generic rule types (required
+evidence, numeric thresholds, forbidden actions/tools, human approval above X, source
+requirements), and an evaluator that returns pass / fail / not-evaluable with evidence
+references. The core must stay domain-agnostic.
+**Decision.** A rule is one of five kinds, a Pydantic union discriminated on `kind`:
+`threshold` (field, operator, operand, optional unit), `required_evidence` (field),
+`source_requirement` (field, source types and/or a minimum number of distinct sources),
+`human_approval` (field, `above`, unit; it can only ever escalate), and `forbidden`
+(tools, source types and/or proposed decisions). Each rule keeps severity, `on_fail` and
+`on_missing`. A pack (`plugins/policy_packs/*.yaml`) is strict YAML, its rule IDs are
+namespaced `rule_<pack>.<name>`, it may set `conflicts.min_margin` (ADR-026), and it is
+versioned by content hash (`loan@<hex>`). The pipeline picks a pack by `task.kind`.
+Field rules read only *usable* claims (ADR-008). When those are in conflict, each rule
+is evaluated in every **world**: one world without a conflict, the winning side of a
+resolved conflict, one world per side of an unresolved one. Within a world it reads the
+auditor's observations, and agent claims only where there is no observation. A status
+counts only if it is the same in every world; otherwise the rule is NOT_EVALUABLE.
+`required_evidence` is never NOT_EVALUABLE: missing evidence is exactly what it fails
+on. `forbidden` rules check the decision, the tool calls the agent reports, and the
+case-file sources (a forbidden tool's output found in the store counts even if the
+agent didn't report the call). Every result carries the claims it read, the evidence
+those claims rest on (recomputed by the trace), the subjects it judged (forbidden
+rules: the proposal, tool calls, sources), and a one-line explanation.
+**Rejected.** *One generic rule shape with optional fields:* every combination would be
+valid, and nonsense rules would load. *Expression rules (`dti <= 0.43 and ...`):*
+injection risk, unvalidated, and the trace couldn't say which value failed. *Picking a
+value when sources disagree (highest reliability, first seen):* a rule would pass on a
+reading the conflict detector did not choose. *Letting `human_approval` deny:* "above X
+needs a person" is a routing rule, not a rejection.
+**Consequences.** No unit conversion: a threshold in EUR on a USD value is
+NOT_EVALUABLE, and the explanation says why. Composite conditions still need a declared
+derivation (ADR-008). The decide stage is still the stub, so a DENY result escalates for
+now.
+
+## ADR-026: Conflicts are weighed by source reliability; an unclear margin stays unresolved
+
+**Context.** The brief: detect contradicting evidence across sources, resolve it by
+reliability weighting if the margin is clear, otherwise UNRESOLVED.
+**Decision.** Per field, the usable claims are split into *sides* that agree under the
+verification pack's comparison rules (type, unit, tolerance). Free text is never split.
+Each side is weighed by its distinct *evidence bases*: a basis is a set of sources that
+must all be right (one source for a read value; all of a derived value's input sources).
+A side's weight is the sum of `log(r_b / (1 - r_b))` over its bases, where `r_b` is the
+product of the sources' prior means (ADR-016). Shares are the softmax of the weights:
+the naive-Bayes posterior under independence, exactly one true side and a uniform prior
+over sides. The conflict is **resolved** iff the top share beats the runner-up by at
+least the policy pack's `min_margin` (default 0.5) and by more than zero. The contract
+re-checks the sides, softmax shares, ordering and resolution, so a trace can't claim a
+resolution its own numbers don't support. When the readings of a derivation input
+disagree, the observer derives the output once per combination of distinct readings
+(never mixing two readings of one field), so the conflict reaches the derived field
+(e.g. DTI) and is weighed there too. An agent claim on the losing side of a resolved
+conflict raises a new blocker, **CLAIM_OUTWEIGHED**: the proposal rests on the value
+the evidence rejected.
+**Rejected.** *Majority vote by count:* five copies of one bad DB row would outvote a
+bureau. *Highest-reliability source wins:* no notion of a margin, so 0.51 vs 0.49 would
+resolve. *Re-deriving after conflict resolution:* needs a stage writing observations
+after the conflict stage, which breaks single ownership of slots (ADR-013). *Letting
+the LLM adjudicate:* not deterministic, and principle 1 keeps it off the gate.
+**Consequences.** The shares rest on hand-set priors, so the descriptions say "not
+calibrated" and the field is a *share*, not a probability. Sources are assumed
+independent (a DB row typed from the paystub is not independent). A derived conflict
+weighs products of reliabilities, so it can stay unresolved while its input conflict
+resolves. Undeclared source types weigh zero and can never tip a vote.
+
+## ADR-027: Missing information: required by the policy pack, ranked by blockers cleared
+
+**Context.** The brief: a required-evidence schema from the policy pack, and a ranked
+"what single item would most change the verdict", with the computation defined
+explicitly.
+**Decision.** The schema is the pack's field rules. A field is missing when a
+`required_evidence` rule fails, a `source_requirement` rule fails (*uncorroborated*), or
+any field rule is NOT_EVALUABLE for lack of a usable value. Each item is traced to its
+root: a derived field is expanded to the inputs actually missing (ask for the income,
+not the DTI). The reason is *absent*, *unverified* (only failed agent claims),
+*disputed* (unresolved conflict) or *uncorroborated*, in that priority. A rule that is
+NOT_EVALUABLE for another reason (e.g. a unit) is not missing information. The ranking:
+with `B` the current finding blockers (all except LOW_CONFIDENCE, scored later),
+`would_clear(i) = B ∩ clearable(i)`, where `clearable(i)` is the results of the rules
+needing `i`, the unresolved conflicts on its field, and `i` itself; `unblocks(i) = B ≠ ∅
+and B ⊆ would_clear(i)`. Items are sorted by: unblocks first, then most blockers
+cleared, then the strongest effect among the rules needing it (deny > escalate > flag),
+then the field name. The trace recomputes `would_clear`, `unblocks` and the order.
+**Rejected.** *Expected value of information:* it needs calibrated outcome probabilities
+we don't have (principle 7). *Re-running the audit once per hypothetical value:* the
+value space is unbounded and the choice of values would be arbitrary. *Ranking by rule
+order or severity alone:* doesn't say what changes the verdict.
+**Consequences.** `would_clear` is optimistic: it assumes the supplied value satisfies
+every rule. The ranking is the upside; the effect tie-break gives the downside. A
+blocking item and its NOT_EVALUABLE rule both block, so supplying the item clears both.
+
+## ADR-028: Phase 4 replaces the conflict, policy and missing-information stubs
+
+**Decision.** `ConflictDetector` (`reliability_conflicts@1.0.0`), `PolicyEvaluator`
+(`policy_engine@1.0.0`) and `CompletenessChecker` (`missing_info_ranker@1.0.0`) replace
+the stubs; the logic lives in `core/conflicts/` and `core/policy/` and doesn't import the
+engine. The pipeline takes a `PolicyRegistry` (or fixed rules, not both) and a
+`SourceRegistry`; `ComponentVersions.source_priors` always names the priors in use (an
+empty registry has a version too), because they change conflict resolutions.
+**Consequences.** Confidence (0.0) and decide (any blocker escalates) are still stubs, so
+no verdict can be APPROVE or DENY yet. The verdict vocabulary question (APPROVE/DENY vs
+ALLOW/BLOCK) is still open for the decide phase.

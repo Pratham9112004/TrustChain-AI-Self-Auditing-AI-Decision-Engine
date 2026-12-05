@@ -90,7 +90,7 @@ def test_every_trace_node_is_a_graph_node_with_its_payload():
         "trace_id": trace.trace_id,
         "case_id": trace.case_id,
         "proposal_id": trace.proposal.id,
-        "builder": "graph_builder@0.2.0",
+        "builder": "graph_builder@0.3.0",
     }
 
 
@@ -198,6 +198,24 @@ def test_cross_field_conflicts_contradict_every_other_member():
         ("ev_2", "obs_x", "cf_xy"),
         ("ev_1", "obs_y", "cf_xy"),
     }
+
+
+def test_weighed_conflicts_contradict_across_sides_only():
+    """Phase 4 demo, case A: the agent's DTI (from the declared debt) and the auditor's
+    DTI from the same reading are on one side; the bureau-based DTI on the other. Only
+    the bureau's evidence contradicts the agent's claim; the shared paystub does not."""
+    from demos import phase4_policy
+
+    trace = phase4_policy.run()["A"].trace
+    (dti,) = (cf for cf in trace.conflicts if cf.fields == ("applicant.dti",))
+    (bureau_debt,) = next(
+        o.evidence_ids
+        for o in trace.observations
+        if o.field == "applicant.monthly_debt" and o.value == 2400
+    )
+    g = build_graph(trace)
+    into_claim = {(ev, via) for ev, c, via in edges_of(g, EdgeType.CONTRADICTS) if c == "clm_dti"}
+    assert into_claim == {(bureau_debt, dti.id)}
 
 
 def test_unresolved_conflict_edges_say_so():

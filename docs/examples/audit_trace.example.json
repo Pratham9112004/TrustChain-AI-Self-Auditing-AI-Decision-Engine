@@ -10,7 +10,8 @@
     "confidence": "weighted_mean_v1",
     "extractor": "structured@0.4.0",
     "risk_model": "risk_baseline@0.0.0-example",
-    "llm": null
+    "llm": null,
+    "source_priors": "priors@example"
   },
   "run": {
     "run_id": "run_7c1e9a2b5d3f4e60",
@@ -234,6 +235,7 @@
   "policy_rules": [
     {
       "id": "rule_loan.max_dti",
+      "kind": "threshold",
       "version": "1.0.0",
       "description": "Debt-to-income ratio must not exceed 43%.",
       "field": "applicant.dti",
@@ -245,6 +247,7 @@
     },
     {
       "id": "rule_loan.min_income",
+      "kind": "threshold",
       "version": "1.0.0",
       "description": "Annual income must be at least 30,000 USD.",
       "field": "applicant.annual_income",
@@ -256,6 +259,7 @@
     },
     {
       "id": "rule_loan.employment_status",
+      "kind": "threshold",
       "version": "1.0.0",
       "description": "Applicant must be employed full-time, part-time or self-employed.",
       "field": "applicant.employment_status",
@@ -273,8 +277,11 @@
       "rule_version": "1.0.0",
       "status": "pass",
       "claim_ids": ["obs_dti"],
+      "evidence_ids": ["ev_bank_payroll", "ev_bureau_obligations"],
+      "subject_ids": [],
       "observed_value": 0.2563,
-      "effect": null
+      "effect": null,
+      "explanation": "applicant.dti le 0.43 holds for 0.2563."
     },
     {
       "id": "pr_min_income",
@@ -282,8 +289,11 @@
       "rule_version": "1.0.0",
       "status": "pass",
       "claim_ids": ["obs_salary", "obs_income_from_bank"],
+      "evidence_ids": ["ev_bank_payroll", "ev_paystub_salary"],
+      "subject_ids": [],
       "observed_value": 67895,
-      "effect": null
+      "effect": null,
+      "explanation": "applicant.annual_income ge 30000 holds for 96000, 67895 across 2 conflicting readings."
     },
     {
       "id": "pr_employment_status",
@@ -291,8 +301,11 @@
       "rule_version": "1.0.0",
       "status": "not_evaluable",
       "claim_ids": [],
+      "evidence_ids": [],
+      "subject_ids": [],
       "observed_value": null,
-      "effect": "escalate"
+      "effect": "escalate",
+      "explanation": "applicant.employment_status has no usable value."
     }
   ],
   "conflicts": [
@@ -300,9 +313,28 @@
       "id": "cf_income",
       "kind": "value_mismatch",
       "fields": ["applicant.annual_income"],
-      "claim_ids": ["clm_income", "obs_salary", "obs_income_from_bank"],
+      "claim_ids": ["obs_income_from_bank", "obs_salary", "clm_income"],
       "severity": 0.7,
       "description": "Paystub salary (96,000) is 41% above the income implied by payroll deposits (about 67,895).",
+      "sides": [
+        {
+          "claim_ids": ["obs_income_from_bank"],
+          "value": 67895,
+          "unit": "USD",
+          "source_ids": ["src_bank_2026_10"],
+          "weight": 2.1972245773362196,
+          "share": 0.6923076923076923
+        },
+        {
+          "claim_ids": ["obs_salary", "clm_income"],
+          "value": 96000,
+          "unit": "USD",
+          "source_ids": ["src_paystub_2026_10"],
+          "weight": 1.3862943611198906,
+          "share": 0.30769230769230765
+        }
+      ],
+      "min_margin": 0.5,
       "resolution": null
     }
   ],
@@ -313,7 +345,11 @@
       "reason": "unverified",
       "required_by": ["rule_loan.employment_status"],
       "impact": "blocking",
-      "description": "Employment status is only asserted by the agent, citing evidence that does not exist."
+      "description": "Employment status is only asserted by the agent, citing evidence that does not exist.",
+      "rank": 1,
+      "would_clear": ["mi_employment_status", "pr_employment_status"],
+      "unblocks": false,
+      "suggested_sources": []
     }
   ],
   "prediction": {

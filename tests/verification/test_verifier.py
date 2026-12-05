@@ -6,6 +6,8 @@ contradictions are CONTRADICTED, and each result records the layer and method us
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 import pytest
 
 from core.contracts import (
@@ -187,6 +189,37 @@ def test_derived_claims_are_recomputed_from_the_auditors_observations(usd, statu
     assert (v.status, v.method) == (status, "derivation_recompute")
     (obs,) = v.observation_ids
     assert obs.startswith("obs_")
+
+
+@pytest.mark.parametrize(
+    "amount_cite, amount, usd, status",
+    [
+        (total(), 412.5, 445.5, S.SUPPORTED),  # the receipt's reading, recomputed
+        (pointer("row", "/amount"), 400.0, 432.0, S.SUPPORTED),  # the DB row's reading
+        (pointer("row", "/amount"), 400.0, 445.5, S.CONTRADICTED),  # mixes the two
+    ],
+)
+def test_with_disagreeing_inputs_a_derived_claim_is_checked_against_its_own_readings(
+    amount_cite, amount, usd, status
+):
+    """The DB row says 400.0 EUR, the receipt 412.50: there is one recomputed USD amount
+    per reading, and the claim is compared with the one built from what supported it."""
+    records = deepcopy(RECORDS)
+    records[1]["row"]["amount"] = 400.0
+    claims = (
+        clm(
+            "clm_usd",
+            "expense.amount_usd",
+            usd,
+            derived_from=["clm_amount", "clm_rate"],
+            derivation="fx_convert_v1",
+        ),
+        clm("clm_amount", "expense.amount", amount, amount_cite),
+        clm("clm_rate", "expense.fx_rate_eur_usd", 1.08, pointer("fx", "/rate")),
+    )
+    vs = verify(*claims, records=records)
+    assert vs["clm_amount"].status is S.SUPPORTED
+    assert vs["clm_usd"].status is status
 
 
 def test_a_derived_claim_with_an_unsupported_input_is_unsupported():

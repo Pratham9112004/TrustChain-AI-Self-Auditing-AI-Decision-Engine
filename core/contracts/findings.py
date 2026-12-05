@@ -2,20 +2,31 @@
 
 from __future__ import annotations
 
+import math
 from enum import StrEnum
 
 from pydantic import Field, model_validator
 
-from core.contracts.common import Contract, FieldPath, NonEmptyText, Probability, Slug, Version
+from core.contracts.common import (
+    Contract,
+    FieldPath,
+    NonEmptyText,
+    Probability,
+    ScalarValue,
+    Slug,
+    Version,
+)
 from core.contracts.ids import (
     AgentClaimId,
     ClaimId,
     ConflictId,
     EvidenceId,
+    GraphNodeId,
     MissingInfoId,
     ObservationId,
     OmissionId,
     RuleId,
+    SourceId,
     VerificationId,
 )
 
@@ -161,14 +172,50 @@ class ConflictKind(StrEnum):
     CROSS_FIELD_INCONSISTENCY = "cross_field_inconsistency"  # different fields that disagree
 
 
+class ConflictSide(Contract):
+    """Usable claims of one field that agree with each other, and how much they weigh.
+
+    ``weight`` is the sum, over the distinct evidence bases of the side, of the log-odds
+    of each basis being right, from the declared source reliabilities (ADR-026).
+    ``share`` is the side's softmax share of the conflict's total weight. Both rest on
+    hand-set priors until outcomes calibrate them: a share is a weighting, not a
+    probability that the side is true (principle 7).
+    """
+
+    claim_ids: tuple[ClaimId, ...] = Field(min_length=1)
+    value: ScalarValue = Field(description="The side's value (that of its first claim).")
+    unit: str | None = None
+    source_ids: tuple[SourceId, ...] = Field(
+        default=(), description="Distinct sources the side's claims are read from."
+    )
+    weight: float = Field(allow_inf_nan=False)
+    share: Probability
+
+
 class ConflictResolution(Contract):
     method: Slug = Field(description="Versioned resolution procedure, e.g. 'reliability_vote_v1'.")
     chosen_claim_id: ClaimId
     rationale: NonEmptyText
 
 
+#: How far two softmax shares may differ from the recomputed ones (float rounding).
+SHARE_TOLERANCE = 1e-9
+
+
+def resolves(margin: float, min_margin: float) -> bool:
+    """Whether a share margin settles a conflict. A tie never does, whatever the minimum."""
+    return margin > 0 and margin >= min_margin
+
+
 class Conflict(Contract):
-    """Claims (agent and/or auditor) that cannot all be true."""
+    """Claims (auditor observations and/or SUPPORTED agent claims) that cannot all be true.
+
+    A value mismatch found by the conflict detector lists its ``sides`` and the margin
+    it was resolved with: it is resolved exactly when the top side's share beats the
+    runner-up's by at least ``min_margin`` (and a tie never resolves), and then the
+    chosen claim is on the top side.
+    Otherwise it stays UNRESOLVED (``resolution`` is None) and blocks approval.
+    """
 
     id: ConflictId
     kind: ConflictKind
@@ -176,6 +223,12 @@ class Conflict(Contract):
     claim_ids: tuple[ClaimId, ...] = Field(min_length=2)
     severity: Probability = Field(description="0 = cosmetic, 1 = decision-changing.")
     description: NonEmptyText
+    sides: tuple[ConflictSide, ...] = Field(
+        default=(), description="The groups of agreeing claims, strongest first."
+    )
+    min_margin: Probability | None = Field(
+        default=None, description="Share margin the resolution required (with sides only)."
+    )
     resolution: ConflictResolution | None = Field(
         default=None, description="None means UNRESOLVED; unresolved conflicts block APPROVE."
     )
@@ -184,17 +237,59 @@ class Conflict(Contract):
     def resolved(self) -> bool:
         return self.resolution is not None
 
+    def side_of(self, claim_id: str) -> ConflictSide | None:
+        return next((s for s in self.sides if claim_id in s.claim_ids), None)
+
+    @property
+    def rejected_claim_ids(self) -> tuple[str, ...]:
+        """Claims on the losing sides of a resolved conflict (empty if unresolved)."""
+        if self.resolution is None or not self.sides:
+            return ()
+        chosen = self.side_of(self.resolution.chosen_claim_id)
+        return tuple(c for s in self.sides if s is not chosen for c in s.claim_ids)
+
     @model_validator(mode="after")
     def _consistent(self) -> Conflict:
+        who = f"conflict {self.id}"
         if len(set(self.claim_ids)) != len(self.claim_ids):
-            raise ValueError(f"conflict {self.id}: duplicate claim ids")
+            raise ValueError(f"{who}: duplicate claim ids")
         if len(set(self.fields)) != len(self.fields):
-            raise ValueError(f"conflict {self.id}: duplicate fields")
+            raise ValueError(f"{who}: duplicate fields")
         if self.kind is ConflictKind.VALUE_MISMATCH and len(self.fields) != 1:
-            raise ValueError(f"conflict {self.id}: a value mismatch is about exactly one field")
+            raise ValueError(f"{who}: a value mismatch is about exactly one field")
         if self.resolution and self.resolution.chosen_claim_id not in self.claim_ids:
-            raise ValueError(f"conflict {self.id}: chosen claim is not part of the conflict")
+            raise ValueError(f"{who}: chosen claim is not part of the conflict")
+        if self.sides or self.min_margin is not None:
+            self._check_sides(who)
         return self
+
+    def _check_sides(self, who: str) -> None:
+        if self.kind is not ConflictKind.VALUE_MISMATCH:
+            raise ValueError(f"{who}: only a value mismatch is split into sides")
+        if len(self.sides) < 2 or self.min_margin is None:
+            raise ValueError(f"{who}: a weighed conflict needs at least 2 sides and a min_margin")
+        members = [c for s in self.sides for c in s.claim_ids]
+        if sorted(members) != sorted(self.claim_ids):
+            raise ValueError(f"{who}: the sides must split claim_ids, each claim on one side")
+        top = max(s.weight for s in self.sides)
+        expected = [math.exp(s.weight - top) for s in self.sides]
+        total = sum(expected)
+        if any(
+            abs(s.share - e / total) > SHARE_TOLERANCE
+            for s, e in zip(self.sides, expected, strict=True)
+        ):
+            raise ValueError(f"{who}: side shares are not the softmax of the side weights")
+        shares = [s.share for s in self.sides]
+        if shares != sorted(shares, reverse=True):
+            raise ValueError(f"{who}: sides must be listed strongest first")
+        clear = resolves(shares[0] - shares[1], self.min_margin)
+        if clear != self.resolved:
+            raise ValueError(
+                f"{who}: margin {shares[0] - shares[1]:.4f} vs required {self.min_margin} "
+                f"means it must be {'resolved' if clear else 'unresolved'}"
+            )
+        if self.resolution and self.resolution.chosen_claim_id not in self.sides[0].claim_ids:
+            raise ValueError(f"{who}: the chosen claim must be on the strongest side")
 
 
 class MissingImpact(StrEnum):
@@ -205,9 +300,20 @@ class MissingImpact(StrEnum):
 class MissingReason(StrEnum):
     ABSENT = "absent"  # no claim from anyone
     UNVERIFIED = "unverified"  # only agent claims that failed verification
+    DISPUTED = "disputed"  # usable values disagree and the conflict is unresolved
+    UNCORROBORATED = "uncorroborated"  # read, but not from the sources a rule requires
 
 
 class MissingInfo(Contract):
+    """Information the decision needs but the audit could not establish, ranked.
+
+    ``rank`` 1 is the single item that would most change the verdict. The ranking is a
+    counterfactual over the findings (ADR-027): ``would_clear`` lists the current
+    blockers that supplying this item (with a value every rule accepts) would remove,
+    and ``unblocks`` says whether that would leave no blocker at all, apart from
+    confidence, which is scored later. The trace recomputes both and the order.
+    """
+
     id: MissingInfoId
     field: FieldPath
     reason: MissingReason
@@ -216,3 +322,28 @@ class MissingInfo(Contract):
     )
     impact: MissingImpact
     description: NonEmptyText
+    rank: int = Field(default=1, ge=1, description="1 = the item that would change the most.")
+    would_clear: tuple[GraphNodeId, ...] = Field(
+        default=(), description="Current blockers' subjects this item would clear if supplied."
+    )
+    unblocks: bool = Field(
+        default=False,
+        description="Supplying this item alone would clear every blocker known before "
+        "confidence scoring.",
+    )
+    suggested_sources: tuple[Slug, ...] = Field(
+        default=(), description="Source types the domain field map reads this field from."
+    )
+
+    @model_validator(mode="after")
+    def _unique(self) -> MissingInfo:
+        for name, ids in (
+            ("required_by", self.required_by),
+            ("would_clear", self.would_clear),
+            ("suggested_sources", self.suggested_sources),
+        ):
+            if len(set(ids)) != len(ids):
+                raise ValueError(f"missing info {self.id}: {name} lists an item twice")
+        if self.unblocks and not self.would_clear:
+            raise ValueError(f"missing info {self.id}: unblocks, but would clear nothing")
+        return self

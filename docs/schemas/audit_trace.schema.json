@@ -86,6 +86,7 @@
         "policy_deny",
         "policy_escalate",
         "unresolved_conflict",
+        "claim_outweighed",
         "blocking_missing_info",
         "claim_contradicted",
         "material_omission",
@@ -358,6 +359,20 @@
           "description": "Domain verification pack id@version, if one was used.",
           "title": "Verification Pack"
         },
+        "source_priors": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Source reliability priors used to weigh conflicts.",
+          "title": "Source Priors"
+        },
         "extractor": {
           "anyOf": [
             {
@@ -522,7 +537,7 @@
     },
     "Conflict": {
       "additionalProperties": false,
-      "description": "Claims (agent and/or auditor) that cannot all be true.",
+      "description": "Claims (auditor observations and/or SUPPORTED agent claims) that cannot all be true.\n\nA value mismatch found by the conflict detector lists its ``sides`` and the margin\nit was resolved with: it is resolved exactly when the top side's share beats the\nrunner-up's by at least ``min_margin`` (and a tie never resolves), and then the\nchosen claim is on the top side.\nOtherwise it stays UNRESOLVED (``resolution`` is None) and blocks approval.",
       "properties": {
         "id": {
           "pattern": "^cf_[a-z0-9][a-z0-9_.-]{0,63}$",
@@ -563,6 +578,30 @@
           "minLength": 1,
           "title": "Description",
           "type": "string"
+        },
+        "sides": {
+          "default": [],
+          "description": "The groups of agreeing claims, strongest first.",
+          "items": {
+            "$ref": "#/$defs/ConflictSide"
+          },
+          "title": "Sides",
+          "type": "array"
+        },
+        "min_margin": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Share margin the resolution required (with sides only).",
+          "title": "Min Margin"
         },
         "resolution": {
           "anyOf": [
@@ -623,6 +662,82 @@
         "rationale"
       ],
       "title": "ConflictResolution",
+      "type": "object"
+    },
+    "ConflictSide": {
+      "additionalProperties": false,
+      "description": "Usable claims of one field that agree with each other, and how much they weigh.\n\n``weight`` is the sum, over the distinct evidence bases of the side, of the log-odds\nof each basis being right, from the declared source reliabilities (ADR-026).\n``share`` is the side's softmax share of the conflict's total weight. Both rest on\nhand-set priors until outcomes calibrate them: a share is a weighting, not a\nprobability that the side is true (principle 7).",
+      "properties": {
+        "claim_ids": {
+          "items": {
+            "pattern": "^(?:clm|obs)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Claim Ids",
+          "type": "array"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The side's value (that of its first claim).",
+          "title": "Value"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "source_ids": {
+          "default": [],
+          "description": "Distinct sources the side's claims are read from.",
+          "items": {
+            "pattern": "^src_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Source Ids",
+          "type": "array"
+        },
+        "weight": {
+          "title": "Weight",
+          "type": "number"
+        },
+        "share": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Share",
+          "type": "number"
+        }
+      },
+      "required": [
+        "claim_ids",
+        "value",
+        "weight",
+        "share"
+      ],
+      "title": "ConflictSide",
       "type": "object"
     },
     "Decision": {
@@ -795,6 +910,153 @@
       "title": "ExtractionMethod",
       "type": "string"
     },
+    "ForbiddenRule": {
+      "additionalProperties": false,
+      "description": "Things the agent must not do. Fails if any listed item is found.\n\n``tools`` are matched against the tool calls the agent reports; ``source_types``\nagainst the sources in the case file, so a forbidden tool whose output was ingested\nis caught even if the agent does not report the call; ``decisions`` against the\nproposed decision (e.g. an agent may not deny on its own).",
+      "properties": {
+        "id": {
+          "pattern": "^rule_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Version",
+          "type": "string"
+        },
+        "description": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/RuleSeverity"
+        },
+        "on_fail": {
+          "$ref": "#/$defs/RuleEffect"
+        },
+        "on_missing": {
+          "$ref": "#/$defs/RuleEffect",
+          "default": "escalate",
+          "description": "Effect when the rule cannot be evaluated (status NOT_EVALUABLE)."
+        },
+        "kind": {
+          "const": "forbidden",
+          "default": "forbidden",
+          "title": "Kind",
+          "type": "string"
+        },
+        "tools": {
+          "default": [],
+          "items": {
+            "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Tools",
+          "type": "array"
+        },
+        "source_types": {
+          "default": [],
+          "items": {
+            "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Source Types",
+          "type": "array"
+        },
+        "decisions": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "title": "Decisions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "description",
+        "severity",
+        "on_fail"
+      ],
+      "title": "ForbiddenRule",
+      "type": "object"
+    },
+    "HumanApprovalRule": {
+      "additionalProperties": false,
+      "description": "Above ``above`` (strictly), a human must make the decision: the rule fails with\nESCALATE. A threshold rule could fail with DENY; this kind cannot.",
+      "properties": {
+        "id": {
+          "pattern": "^rule_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Version",
+          "type": "string"
+        },
+        "description": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/RuleSeverity"
+        },
+        "on_fail": {
+          "$ref": "#/$defs/RuleEffect"
+        },
+        "on_missing": {
+          "$ref": "#/$defs/RuleEffect",
+          "default": "escalate",
+          "description": "Effect when the rule cannot be evaluated (status NOT_EVALUABLE)."
+        },
+        "kind": {
+          "const": "human_approval",
+          "default": "human_approval",
+          "title": "Kind",
+          "type": "string"
+        },
+        "field": {
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "above": {
+          "title": "Above",
+          "type": "number"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Unit of ``above``; see ThresholdRule.",
+          "title": "Unit"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "description",
+        "severity",
+        "on_fail",
+        "field",
+        "above"
+      ],
+      "title": "HumanApprovalRule",
+      "type": "object"
+    },
     "JsonPointerSpan": {
       "additionalProperties": false,
       "description": "One value of a JSON source. The excerpt is the canonical JSON of that value.",
@@ -829,6 +1091,7 @@
     },
     "MissingInfo": {
       "additionalProperties": false,
+      "description": "Information the decision needs but the audit could not establish, ranked.\n\n``rank`` 1 is the single item that would most change the verdict. The ranking is a\ncounterfactual over the findings (ADR-027): ``would_clear`` lists the current\nblockers that supplying this item (with a value every rule accepts) would remove,\nand ``unblocks`` says whether that would leave no blocker at all, apart from\nconfidence, which is scored later. The trace recomputes both and the order.",
       "properties": {
         "id": {
           "pattern": "^mi_[a-z0-9][a-z0-9_.-]{0,63}$",
@@ -862,6 +1125,39 @@
           "minLength": 1,
           "title": "Description",
           "type": "string"
+        },
+        "rank": {
+          "default": 1,
+          "description": "1 = the item that would change the most.",
+          "minimum": 1,
+          "title": "Rank",
+          "type": "integer"
+        },
+        "would_clear": {
+          "default": [],
+          "description": "Current blockers' subjects this item would clear if supplied.",
+          "items": {
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Would Clear",
+          "type": "array"
+        },
+        "unblocks": {
+          "default": false,
+          "description": "Supplying this item alone would clear every blocker known before confidence scoring.",
+          "title": "Unblocks",
+          "type": "boolean"
+        },
+        "suggested_sources": {
+          "default": [],
+          "description": "Source types the domain field map reads this field from.",
+          "items": {
+            "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Suggested Sources",
+          "type": "array"
         }
       },
       "required": [
@@ -877,7 +1173,9 @@
     "MissingReason": {
       "enum": [
         "absent",
-        "unverified"
+        "unverified",
+        "disputed",
+        "uncorroborated"
       ],
       "title": "MissingReason",
       "type": "string"
@@ -975,6 +1273,26 @@
           "title": "Claim Ids",
           "type": "array"
         },
+        "evidence_ids": {
+          "default": [],
+          "description": "The evidence those claims rest on (recomputed and checked by the trace).",
+          "items": {
+            "pattern": "^ev_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Evidence Ids",
+          "type": "array"
+        },
+        "subject_ids": {
+          "default": [],
+          "description": "Other nodes the rule judged: the proposal, tool calls, sources.",
+          "items": {
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Subject Ids",
+          "type": "array"
+        },
         "observed_value": {
           "anyOf": [
             {
@@ -1007,6 +1325,21 @@
           ],
           "default": null,
           "description": "Effect applied: None on PASS, else the rule's on_fail/on_missing."
+        },
+        "explanation": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Why the rule got this status, in words.",
+          "title": "Explanation"
         }
       },
       "required": [
@@ -1016,101 +1349,6 @@
         "status"
       ],
       "title": "PolicyResult",
-      "type": "object"
-    },
-    "PolicyRule": {
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "pattern": "^rule_[a-z0-9][a-z0-9_.-]{0,63}$",
-          "title": "Id",
-          "type": "string"
-        },
-        "version": {
-          "pattern": "^\\S{1,64}$",
-          "title": "Version",
-          "type": "string"
-        },
-        "description": {
-          "maxLength": 4000,
-          "minLength": 1,
-          "title": "Description",
-          "type": "string"
-        },
-        "field": {
-          "maxLength": 128,
-          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
-          "title": "Field",
-          "type": "string"
-        },
-        "operator": {
-          "$ref": "#/$defs/Operator"
-        },
-        "operand": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "integer"
-            },
-            {
-              "type": "number"
-            },
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Operand"
-        },
-        "severity": {
-          "$ref": "#/$defs/RuleSeverity"
-        },
-        "on_fail": {
-          "$ref": "#/$defs/RuleEffect"
-        },
-        "on_missing": {
-          "$ref": "#/$defs/RuleEffect",
-          "default": "escalate",
-          "description": "Effect when the field has no usable claim (rule NOT_EVALUABLE)."
-        }
-      },
-      "required": [
-        "id",
-        "version",
-        "description",
-        "field",
-        "operator",
-        "operand",
-        "severity",
-        "on_fail"
-      ],
-      "title": "PolicyRule",
       "type": "object"
     },
     "PolicyStatus": {
@@ -1302,6 +1540,61 @@
       "title": "Rationale",
       "type": "object"
     },
+    "RequiredEvidenceRule": {
+      "additionalProperties": false,
+      "description": "The audit must establish ``field``: an auditor observation or a SUPPORTED claim.\n\nIt passes or fails, never \"not evaluable\": absence is exactly what it checks.",
+      "properties": {
+        "id": {
+          "pattern": "^rule_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Version",
+          "type": "string"
+        },
+        "description": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/RuleSeverity"
+        },
+        "on_fail": {
+          "$ref": "#/$defs/RuleEffect"
+        },
+        "on_missing": {
+          "$ref": "#/$defs/RuleEffect",
+          "default": "escalate",
+          "description": "Effect when the rule cannot be evaluated (status NOT_EVALUABLE)."
+        },
+        "kind": {
+          "const": "required_evidence",
+          "default": "required_evidence",
+          "title": "Kind",
+          "type": "string"
+        },
+        "field": {
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Field",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "description",
+        "severity",
+        "on_fail",
+        "field"
+      ],
+      "title": "RequiredEvidenceRule",
+      "type": "object"
+    },
     "RuleEffect": {
       "enum": [
         "deny",
@@ -1437,6 +1730,76 @@
       "title": "Source",
       "type": "object"
     },
+    "SourceRequirementRule": {
+      "additionalProperties": false,
+      "description": "``field`` must be read from at least ``min_sources`` distinct sources, counting only\nsources of ``source_types`` when that list is given.",
+      "properties": {
+        "id": {
+          "pattern": "^rule_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Version",
+          "type": "string"
+        },
+        "description": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/RuleSeverity"
+        },
+        "on_fail": {
+          "$ref": "#/$defs/RuleEffect"
+        },
+        "on_missing": {
+          "$ref": "#/$defs/RuleEffect",
+          "default": "escalate",
+          "description": "Effect when the rule cannot be evaluated (status NOT_EVALUABLE)."
+        },
+        "kind": {
+          "const": "source_requirement",
+          "default": "source_requirement",
+          "title": "Kind",
+          "type": "string"
+        },
+        "field": {
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "source_types": {
+          "default": [],
+          "items": {
+            "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Source Types",
+          "type": "array"
+        },
+        "min_sources": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Min Sources",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "description",
+        "severity",
+        "on_fail",
+        "field"
+      ],
+      "title": "SourceRequirementRule",
+      "type": "object"
+    },
     "StepKind": {
       "enum": [
         "resolve_references",
@@ -1488,6 +1851,121 @@
         "case_id"
       ],
       "title": "Task",
+      "type": "object"
+    },
+    "ThresholdRule": {
+      "additionalProperties": false,
+      "description": "``field <operator> operand``, on every usable value of the field.",
+      "properties": {
+        "id": {
+          "pattern": "^rule_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Version",
+          "type": "string"
+        },
+        "description": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/RuleSeverity"
+        },
+        "on_fail": {
+          "$ref": "#/$defs/RuleEffect"
+        },
+        "on_missing": {
+          "$ref": "#/$defs/RuleEffect",
+          "default": "escalate",
+          "description": "Effect when the rule cannot be evaluated (status NOT_EVALUABLE)."
+        },
+        "kind": {
+          "const": "threshold",
+          "default": "threshold",
+          "title": "Kind",
+          "type": "string"
+        },
+        "field": {
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "operator": {
+          "$ref": "#/$defs/Operator"
+        },
+        "operand": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Operand"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Unit the operand is in. A value in another (or no) unit is not comparable, so the rule is not evaluable on it; nothing is converted.",
+          "title": "Unit"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "description",
+        "severity",
+        "on_fail",
+        "field",
+        "operator",
+        "operand"
+      ],
+      "title": "ThresholdRule",
       "type": "object"
     },
     "ToolCall": {
@@ -1748,7 +2226,33 @@
       "default": [],
       "description": "Snapshot of the rules exactly as evaluated.",
       "items": {
-        "$ref": "#/$defs/PolicyRule"
+        "discriminator": {
+          "mapping": {
+            "forbidden": "#/$defs/ForbiddenRule",
+            "human_approval": "#/$defs/HumanApprovalRule",
+            "required_evidence": "#/$defs/RequiredEvidenceRule",
+            "source_requirement": "#/$defs/SourceRequirementRule",
+            "threshold": "#/$defs/ThresholdRule"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/ThresholdRule"
+          },
+          {
+            "$ref": "#/$defs/RequiredEvidenceRule"
+          },
+          {
+            "$ref": "#/$defs/ForbiddenRule"
+          },
+          {
+            "$ref": "#/$defs/HumanApprovalRule"
+          },
+          {
+            "$ref": "#/$defs/SourceRequirementRule"
+          }
+        ]
       },
       "title": "Policy Rules",
       "type": "array"

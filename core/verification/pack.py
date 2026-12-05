@@ -320,6 +320,16 @@ class VerificationPack(Contract):
     def source_map(self, source_type: str) -> SourceMap | None:
         return self.sources.get(source_type)
 
+    def source_types_for(self, field: str) -> tuple[str, ...]:
+        """Source types whose field map reads ``field``, sorted: where it can come from."""
+        return tuple(
+            sorted(
+                stype
+                for stype, smap in self.sources.items()
+                if any(r.field == field for r in (*smap.text, *smap.json_.values()))
+            )
+        )
+
     def derivations_in_order(self) -> tuple[tuple[str, Derivation], ...]:
         """Derivations so that every one comes after those producing its inputs."""
         pending = dict(sorted(self.derivations.items()))

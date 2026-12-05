@@ -3,14 +3,16 @@
 Responsibilities kept in the pipeline, not in the stages (ADR-013):
 
 - **Order.** Stages must follow the order of ``StepKind`` (resolve, observe, verify,
-  conflicts, policy, completeness, predict, confidence, decide), and the trace assembler
-  must come last. A misordered pipeline is rejected when it is built, not at audit time.
+  omissions, conflicts, policy, completeness, predict, confidence, decide), and the
+  trace assembler must come last. A misordered pipeline is rejected when it is built,
+  not at audit time.
 - **Ownership.** Every artifact slot is filled by at most one stage, and a stage may only
   fill the slots it declares. A later stage can't overwrite an earlier finding.
 - **Steps.** The pipeline creates each ``AuditStep`` from the stage's actual output, so
   every finding is produced by exactly one step by construction.
 - **Versions and run metadata.** ``ComponentVersions`` comes from the stages' declared
-  versions; ``RunInfo`` (random run ID, wall clock) is the only non-replayable part.
+  versions, the verification and policy packs selected for the task kind, and the
+  source priors; ``RunInfo`` (random run ID, wall clock) is the only non-replayable part.
 """
 
 from __future__ import annotations
@@ -38,6 +40,8 @@ from core.engine.context import ARTIFACT_SLOTS, AuditContext
 from core.engine.stage import Stage, StageContractError
 from core.engine.stages import default_stages
 from core.engine.store import EvidenceStore
+from core.evidence.reliability import SourceRegistry
+from core.policy.pack import PolicyRegistry
 from core.verification.freetext import FreeTextVerifier
 from core.verification.pack import PackRegistry
 
@@ -126,16 +130,26 @@ class AuditPipeline:
         *,
         policy_rules: Sequence[PolicyRule] = (),
         policy_pack: str = "none@0.0.0",
+        policies: PolicyRegistry | None = None,
         packs: PackRegistry | None = None,
+        reliability: SourceRegistry | None = None,
         clock: Callable[[], datetime] = _utcnow,
     ) -> None:
+        """``policies`` selects a policy pack per task kind; ``policy_rules`` (with the
+        ``policy_pack`` label) is a fixed rule set for every task. Not both."""
+        if policies is not None and policy_rules:
+            raise PipelineConfigError("give either a policy registry or fixed policy_rules")
         self._stages = tuple(stages)
         check_stages(self._stages)
         self._store = store
         self._policy_rules = tuple(policy_rules)
+        self._policies = policies
         self._packs = packs or PackRegistry()
+        self._reliability = reliability or SourceRegistry()
         self._clock = clock
-        self.component_versions = component_versions(self._stages, policy_pack)
+        self.component_versions = component_versions(self._stages, policy_pack).model_copy(
+            update={"source_priors": self._reliability.version}
+        )
 
     @property
     def stages(self) -> tuple[Stage, ...]:
@@ -145,16 +159,21 @@ class AuditPipeline:
         """Audit one proposal. Same proposal + store + versions => same replay view."""
         proposal_hash = proposal.content_hash()
         pack = self._packs.for_task(proposal.task.kind)
+        policy = self._policies.for_task(proposal.task.kind) if self._policies else None
         versions = self.component_versions
         if pack is not None:
             versions = versions.model_copy(update={"verification_pack": pack.version})
+        if policy is not None:
+            versions = versions.model_copy(update={"policy_pack": policy.version})
         ctx = AuditContext(
             proposal=proposal,
             proposal_hash=proposal_hash,
             store=self._store,
-            policy_rules=self._policy_rules,
+            policy_rules=policy.rules if policy is not None else self._policy_rules,
             component_versions=versions,
             pack=pack,
+            policy=policy,
+            reliability=self._reliability,
             run_id=f"run_{uuid.uuid4().hex}",
             started_at=self._clock(),
             clock=self._clock,
@@ -189,17 +208,23 @@ def default_pipeline(
     *,
     policy_rules: Sequence[PolicyRule] = (),
     policy_pack: str = "none@0.0.0",
+    policies: PolicyRegistry | None = None,
     packs: PackRegistry | None = None,
+    reliability: SourceRegistry | None = None,
     free_text: FreeTextVerifier | None = None,
     clock: Callable[[], datetime] = _utcnow,
 ) -> AuditPipeline:
     """The default stages (see core/engine/stages/). Without ``packs`` the verifier has no
-    field maps or derivations; without ``free_text`` it has no Layer 2."""
+    field maps or derivations; without ``free_text`` it has no Layer 2; without
+    ``policies`` (or fixed ``policy_rules``) there are no rules; without ``reliability``
+    every source weighs the same, so no conflict can be resolved."""
     return AuditPipeline(
         default_stages(free_text=free_text),
         store,
         policy_rules=policy_rules,
         policy_pack=policy_pack,
+        policies=policies,
         packs=packs,
+        reliability=reliability,
         clock=clock,
     )

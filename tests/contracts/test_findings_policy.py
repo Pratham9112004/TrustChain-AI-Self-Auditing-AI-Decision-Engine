@@ -1,20 +1,32 @@
-"""ClaimVerification, Conflict, MissingInfo, PolicyRule, PolicyResult, confidence."""
+"""ClaimVerification, Conflict (and its sides), MissingInfo, policy rule kinds, PolicyResult,
+confidence."""
 
 from __future__ import annotations
 
+import math
+
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from core.contracts import (
     ClaimVerification,
     ConfidenceBreakdown,
     Conflict,
+    ConflictSide,
     EvidenceQuote,
+    ForbiddenRule,
+    HumanApprovalRule,
     MissingInfo,
     Omission,
     PolicyResult,
     PolicyRule,
+    RequiredEvidenceRule,
+    RuleEffect,
+    SourceRequirementRule,
+    ThresholdRule,
 )
+from core.contracts.findings import resolves
+from core.contracts.policy import EFFECT_WEIGHT
 
 # ---------------------------------------------------------------------- verification
 
@@ -177,23 +189,125 @@ def test_cross_field_conflict_spans_fields():
     Conflict.model_validate({**CF, "kind": "cross_field_inconsistency", "fields": ["a.x", "a.y"]})
 
 
+def side(ids, weight, share, value=1):
+    return {"claim_ids": ids, "value": value, "weight": weight, "share": share}
+
+
+def weighed(w_top: float, w_other: float, margin: float = 0.5, chosen: str | None = "obs_a"):
+    """A two-sided conflict with consistent softmax shares."""
+    e_top, e_other = math.exp(w_top), math.exp(w_other)
+    s_top, s_other = e_top / (e_top + e_other), e_other / (e_top + e_other)
+    data = {
+        **CF,
+        "claim_ids": ["obs_a", "clm_a", "obs_b"],
+        "sides": [side(["obs_a", "clm_a"], w_top, s_top), side(["obs_b"], w_other, s_other, 2)],
+        "min_margin": margin,
+    }
+    if chosen is not None:
+        data["resolution"] = {"method": "v", "chosen_claim_id": chosen, "rationale": "r"}
+    return data
+
+
+def test_weighed_conflict_resolved_by_a_clear_margin():
+    cf = Conflict.model_validate(weighed(math.log(19), math.log(4 / 1)))  # 0.83 vs 0.17
+    assert cf.resolved
+    assert cf.side_of("clm_a") is cf.sides[0]
+    assert cf.rejected_claim_ids == ("obs_b",)
+
+
+def test_weighed_conflict_without_a_clear_margin_must_stay_unresolved():
+    data = weighed(math.log(9), math.log(4))  # 0.69 vs 0.31: margin 0.38 < 0.5
+    with pytest.raises(ValidationError, match="must be unresolved"):
+        Conflict.model_validate(data)
+    cf = Conflict.model_validate(weighed(math.log(9), math.log(4), chosen=None))
+    assert not cf.resolved
+    assert cf.rejected_claim_ids == ()
+
+
+def test_clear_margin_must_be_resolved():
+    with pytest.raises(ValidationError, match="must be resolved"):
+        Conflict.model_validate(weighed(math.log(19), 0.0, chosen=None))
+
+
+def test_a_tie_never_resolves_even_with_a_zero_margin():
+    assert not resolves(0.0, 0.0)
+    assert resolves(0.1, 0.0)
+    with pytest.raises(ValidationError, match="must be unresolved"):
+        Conflict.model_validate(weighed(1.0, 1.0, margin=0.0))
+
+
+@pytest.mark.parametrize(
+    ("patch", "match"),
+    [
+        ({"min_margin": None}, "at least 2 sides and a min_margin"),
+        ({"kind": "cross_field_inconsistency", "fields": ["a.x", "a.y"]}, "only a value mismatch"),
+        ({"claim_ids": ["obs_a", "clm_a", "obs_c"]}, "must split claim_ids"),
+        (
+            {"resolution": {"method": "v", "chosen_claim_id": "obs_b", "rationale": "r"}},
+            "strongest side",
+        ),
+    ],
+)
+def test_weighed_conflict_invariants(patch, match):
+    with pytest.raises(ValidationError, match=match):
+        Conflict.model_validate({**weighed(math.log(19), math.log(4)), **patch})
+
+
+def test_side_shares_must_be_the_softmax_of_the_weights():
+    data = weighed(math.log(19), math.log(4))
+    data["sides"][0] = {**data["sides"][0], "share": 0.9}
+    with pytest.raises(ValidationError, match="not the softmax"):
+        Conflict.model_validate(data)
+
+
+def test_sides_are_listed_strongest_first():
+    data = weighed(math.log(4), math.log(19), chosen=None)
+    data["resolution"] = {"method": "v", "chosen_claim_id": "obs_b", "rationale": "r"}
+    with pytest.raises(ValidationError, match="strongest first"):
+        Conflict.model_validate(data)
+
+
+def test_side_weight_must_be_finite():
+    with pytest.raises(ValidationError, match="finite"):
+        ConflictSide.model_validate(side(["obs_a"], math.inf, 1.0))
+
+
+MI = {"id": "mi_1", "field": "a.x", "reason": "absent", "impact": "degrading", "description": "d"}
+
+
 def test_missing_info_shape():
-    m = MissingInfo.model_validate(
-        {
-            "id": "mi_1",
-            "field": "a.x",
-            "reason": "absent",
-            "impact": "degrading",
-            "description": "d",
-        }
-    )
-    assert m.required_by == ()
+    m = MissingInfo.model_validate(MI)
+    assert (m.required_by, m.rank, m.would_clear, m.unblocks) == ((), 1, (), False)
+
+
+@pytest.mark.parametrize(
+    ("patch", "match"),
+    [
+        ({"rank": 0}, "greater than or equal to 1"),
+        ({"required_by": ["rule_a", "rule_a"]}, "required_by lists an item twice"),
+        ({"would_clear": ["pr_1", "pr_1"]}, "would_clear lists an item twice"),
+        ({"suggested_sources": ["paystub", "paystub"]}, "suggested_sources lists"),
+        ({"unblocks": True}, "would clear nothing"),
+        ({"reason": "guessed"}, "reason"),
+    ],
+)
+def test_missing_info_invariants(patch, match):
+    with pytest.raises(ValidationError, match=match):
+        MissingInfo.model_validate({**MI, **patch})
+
+
+@pytest.mark.parametrize("reason", ["absent", "unverified", "disputed", "uncorroborated"])
+def test_missing_reasons(reason):
+    assert MissingInfo.model_validate({**MI, "reason": reason}).reason.value == reason
 
 
 # ---------------------------------------------------------------------- policy
 
+RULES = TypeAdapter(PolicyRule)
+
 RULE = {
     "id": "rule_r",
+    "kind": "threshold",
     "version": "1",
     "description": "d",
     "field": "a.x",
@@ -205,7 +319,16 @@ RULE = {
 
 
 def test_rule_defaults_to_escalate_when_field_missing():
-    assert PolicyRule.model_validate(RULE).on_missing.value == "escalate"
+    assert RULES.validate_python(RULE).on_missing.value == "escalate"
+
+
+def test_rule_kind_is_required_and_selects_the_model():
+    with pytest.raises(ValidationError, match="Unable to extract tag"):
+        RULES.validate_python({k: v for k, v in RULE.items() if k != "kind"})
+    with pytest.raises(ValidationError, match="does not match any of the expected tags"):
+        RULES.validate_python({**RULE, "kind": "lambda"})
+    assert isinstance(RULES.validate_python(RULE), ThresholdRule)
+    assert ThresholdRule.model_validate(RULE).reads == ("a.x",)
 
 
 @pytest.mark.parametrize(
@@ -217,17 +340,65 @@ def test_rule_defaults_to_escalate_when_field_missing():
         ({"operand": True}, "needs a numeric operand"),
         ({"on_fail": "flag"}, "hard rule cannot merely FLAG"),
         ({"severity": "soft"}, "soft rule cannot DENY"),
+        ({"operator": "eq", "operand": "x", "unit": "EUR"}, "unit only applies to numeric"),
+        ({"script": "x < 1"}, "Extra inputs"),
     ],
 )
 def test_rule_well_formedness(patch, match):
     with pytest.raises(ValidationError, match=match):
-        PolicyRule.model_validate({**RULE, **patch})
+        RULES.validate_python({**RULE, **patch})
 
 
 def test_valid_rule_variants():
-    PolicyRule.model_validate({**RULE, "operator": "not_in", "operand": ["a", "b"]})
-    PolicyRule.model_validate({**RULE, "operator": "eq", "operand": "x"})
-    PolicyRule.model_validate({**RULE, "severity": "soft", "on_fail": "flag"})
+    RULES.validate_python({**RULE, "operator": "not_in", "operand": ["a", "b"]})
+    RULES.validate_python({**RULE, "operator": "eq", "operand": "x"})
+    RULES.validate_python({**RULE, "severity": "soft", "on_fail": "flag"})
+    RULES.validate_python({**RULE, "unit": "EUR"})
+
+
+BASE = {"version": "1", "description": "d", "severity": "hard", "on_fail": "escalate"}
+
+
+def test_required_evidence_rule():
+    r = RULES.validate_python({**BASE, "id": "rule_e", "kind": "required_evidence", "field": "a.x"})
+    assert isinstance(r, RequiredEvidenceRule)
+    assert r.reads == ("a.x",)
+
+
+def test_forbidden_rule():
+    r = RULES.validate_python(
+        {**BASE, "id": "rule_f", "kind": "forbidden", "tools": ["pay.run"], "decisions": ["deny"]}
+    )
+    assert isinstance(r, ForbiddenRule)
+    assert r.reads == ()
+    with pytest.raises(ValidationError, match="forbids nothing"):
+        RULES.validate_python({**BASE, "id": "rule_f", "kind": "forbidden"})
+    with pytest.raises(ValidationError, match="tools lists an item twice"):
+        RULES.validate_python({**BASE, "id": "rule_f", "kind": "forbidden", "tools": ["a", "a"]})
+    with pytest.raises(ValidationError, match="decisions"):
+        RULES.validate_python({**BASE, "id": "rule_f", "kind": "forbidden", "decisions": ["pay"]})
+
+
+def test_human_approval_rule_only_escalates():
+    data = {**BASE, "id": "rule_h", "kind": "human_approval", "field": "a.x", "above": 1000}
+    r = RULES.validate_python(data)
+    assert isinstance(r, HumanApprovalRule)
+    with pytest.raises(ValidationError, match="fails with ESCALATE"):
+        RULES.validate_python({**data, "on_fail": "deny"})
+
+
+def test_source_requirement_rule():
+    data = {**BASE, "id": "rule_s", "kind": "source_requirement", "field": "a.x"}
+    assert isinstance(
+        RULES.validate_python({**data, "source_types": ["paystub"]}), SourceRequirementRule
+    )
+    assert RULES.validate_python({**data, "min_sources": 2}).min_sources == 2
+    with pytest.raises(ValidationError, match="otherwise this is a required_evidence rule"):
+        RULES.validate_python(data)
+    with pytest.raises(ValidationError, match="source_types lists a type twice"):
+        RULES.validate_python({**data, "source_types": ["a", "a"]})
+    with pytest.raises(ValidationError, match="greater than or equal to 1"):
+        RULES.validate_python({**data, "min_sources": 0, "source_types": ["a"]})
 
 
 PR = {"id": "pr_1", "rule_id": "rule_r", "rule_version": "1"}
@@ -238,7 +409,13 @@ PR = {"id": "pr_1", "rule_id": "rule_r", "rule_version": "1"}
     [
         ({"status": "pass", "effect": "deny", "claim_ids": ["obs_x"]}, "PASS must not carry"),
         ({"status": "fail", "claim_ids": ["obs_x"]}, "fail must carry an effect"),
-        ({"status": "fail", "effect": "deny"}, "must cite its claims"),
+        (
+            {"status": "pass", "claim_ids": ["obs_x", "obs_x"]},
+            "claim_ids lists an id twice",
+        ),
+        ({"status": "pass", "evidence_ids": ["ev_1", "ev_1"]}, "evidence_ids lists an id twice"),
+        ({"status": "pass", "subject_ids": ["tc_1", "tc_1"]}, "subject_ids lists an id twice"),
+        ({"status": "pass", "subject_ids": ["trc_x"]}, "subject_ids"),
     ],
 )
 def test_policy_result_invariants(patch, match):
@@ -248,6 +425,11 @@ def test_policy_result_invariants(patch, match):
 
 def test_not_evaluable_needs_no_claims():
     PolicyResult.model_validate({**PR, "status": "not_evaluable", "effect": "escalate"})
+
+
+def test_effect_weights_rank_deny_above_escalate_above_flag():
+    assert EFFECT_WEIGHT[RuleEffect.DENY] > EFFECT_WEIGHT[RuleEffect.ESCALATE]
+    assert EFFECT_WEIGHT[RuleEffect.ESCALATE] > EFFECT_WEIGHT[RuleEffect.FLAG] > EFFECT_WEIGHT[None]
 
 
 # ---------------------------------------------------------------------- confidence

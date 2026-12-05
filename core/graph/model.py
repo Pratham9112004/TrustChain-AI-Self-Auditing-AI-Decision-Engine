@@ -21,7 +21,7 @@ from enum import StrEnum
 
 from core.contracts import EdgeRelation, IdPrefix
 
-GRAPH_BUILDER_VERSION = "graph_builder@0.2.0"
+GRAPH_BUILDER_VERSION = "graph_builder@0.3.0"
 
 
 class NodeType(StrEnum):

@@ -6,6 +6,7 @@ from copy import deepcopy
 
 from core.contracts import Claim, StepKind
 from core.verification.observe import (
+    MAX_COMBINATIONS,
     FieldMapReader,
     derive_observations,
     observation_id,
@@ -114,13 +115,36 @@ def test_derivations_chain_in_dependency_order():
 def test_derivation_skips_are_explained():
     _, missing = derive_observations(MINI, [obs("obs_d", "a.debt", 1)])
     assert "dti_v1: a.income is not observed" in missing
-    _, disagree = derive_observations(
-        MINI,
-        [obs("obs_d", "a.debt", 1), obs("obs_i1", "a.income", 10), obs("obs_i2", "a.income", 11)],
-    )
-    assert "dti_v1: observations of a.income disagree" in disagree
     _, zero = derive_observations(MINI, [obs("obs_d", "a.debt", 1), obs("obs_i", "a.income", 0)])
     assert "dti_v1: undefined (division by zero)" in zero
+
+
+def test_disagreeing_readings_derive_once_per_reading():
+    """The disagreement reaches the derived field, where conflict detection weighs it."""
+    derived, notes = derive_observations(
+        MINI,
+        [obs("obs_d", "a.debt", 1), obs("obs_i1", "a.income", 10), obs("obs_i2", "a.income", 20)],
+    )
+    assert notes == []
+    dtis = [o for o in derived if o.field == "a.dti"]
+    assert [(o.value, o.derived_from) for o in dtis] == [
+        (0.1, ("obs_d", "obs_i1")),
+        (0.05, ("obs_d", "obs_i2")),
+    ]
+    # a chained derivation never mixes two readings of one field: 2 combinations, not 4
+    doubles = [o for o in derived if o.field == "a.double"]
+    assert {(o.value, o.derived_from) for o in doubles} == {
+        (1.0, (dtis[0].id, "obs_i1")),
+        (1.0, (dtis[1].id, "obs_i2")),
+    }
+
+
+def test_too_many_combinations_are_not_derived():
+    many = [obs("obs_d", "a.debt", 1)]
+    many += [obs(f"obs_i{n:02}", "a.income", n + 1) for n in range(MAX_COMBINATIONS + 1)]
+    derived, notes = derive_observations(MINI, many)
+    assert derived == []
+    assert f"dti_v1: more than {MAX_COMBINATIONS} combinations of readings" in notes
 
 
 def test_agreeing_duplicate_observations_still_derive():

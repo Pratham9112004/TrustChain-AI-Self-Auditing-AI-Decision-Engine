@@ -65,6 +65,7 @@ sources:
       /employer: applicant.employer
       /annual_income: {field: applicant.annual_income, unit_pointer: /currency}
       /loan_amount: {field: loan.amount, unit_pointer: /currency}
+      /monthly_debt: {field: applicant.monthly_debt, unit_pointer: /currency}
       /purpose: loan.purpose
   api.credit_bureau:
     json:

@@ -23,10 +23,13 @@ from core.contracts import (
     ConfidenceComponent,
     Decision,
     DecisionProposal,
+    MissingReason,
     PolicyRule,
+    PolicyStatus,
     Rationale,
     StepKind,
     Task,
+    ThresholdRule,
     ToolCall,
     UnsupportedReason,
     VerificationStatus,
@@ -119,7 +122,7 @@ def make_world(seed: int) -> World:
     refs |= set(pick(rng, citable, 2))
 
     rules = tuple(
-        PolicyRule(
+        ThresholdRule(
             id=f"rule_{r}",
             version="1.0.0",
             description="generated",
@@ -208,6 +211,37 @@ def oracle_verification(w: World, c: Claim) -> tuple[VerificationStatus, Unsuppo
     return VerificationStatus.UNSUPPORTED, UnsupportedReason.CITATION_SILENT
 
 
+def oracle_policy(w: World, rule: PolicyRule) -> PolicyStatus:
+    """Generated rules read ``x.f<r> ge 0``. Without a pack the only usable claims are the
+    SUPPORTED agent claims; generated values are never negative, so a rule passes exactly
+    when the claim about its field is supported, and is not evaluable otherwise."""
+    supported = {
+        c.field
+        for c in w.proposal.claims
+        if oracle_verification(w, c)[0] is VerificationStatus.SUPPORTED
+    }
+    return PolicyStatus.PASS if rule.field in supported else PolicyStatus.NOT_EVALUABLE
+
+
+def oracle_missing(w: World) -> dict[str, MissingReason]:
+    """Each not-evaluable rule's field is missing: unverified if the agent claimed it."""
+    claimed = {c.field for c in w.proposal.claims}
+    return {
+        r.field: MissingReason.UNVERIFIED if r.field in claimed else MissingReason.ABSENT
+        for r in w.rules
+        if oracle_policy(w, r) is PolicyStatus.NOT_EVALUABLE
+    }
+
+
+def oracle_policy_blockers(w: World) -> int:
+    """A not-evaluable rule with a blocking on_missing blocks twice: its result, and the
+    missing item it leaves (which is BLOCKING for exactly that reason)."""
+    return 2 * sum(
+        oracle_policy(w, r) is PolicyStatus.NOT_EVALUABLE and r.on_missing != "flag"
+        for r in w.rules
+    )
+
+
 class Confident:
     """Test-only confidence stage, so the generated cases reach APPROVE and DENY too."""
 
@@ -271,8 +305,17 @@ def test_skeleton_invariants_hold_for_generated_cases(seed):
             assert contents[q.evidence_id][q.start : q.end] == q.quote
     assert t.omissions == ()  # no pack, so nothing is known to be material
 
-    # one policy result per rule; the skeleton can never approve
+    # one policy result per rule, with the oracle's status; no two usable claims share a
+    # field, so nothing conflicts; the missing items are the oracle's, ranked 1..n
     assert sorted(r.rule_id for r in t.policy_results) == sorted(r.id for r in w.rules)
+    results = {r.rule_id: r for r in t.policy_results}
+    for r in w.rules:
+        assert results[r.id].status is oracle_policy(w, r), (seed, r.id)
+    assert t.conflicts == ()
+    assert {m.field: m.reason for m in t.missing_info} == oracle_missing(w)
+    assert [m.rank for m in t.missing_info] == list(range(1, len(t.missing_info) + 1))
+
+    # the stub confidence is 0.0, so the skeleton can never approve
     assert result.decision is Decision.ESCALATE_TO_HUMAN
 
     # replay: a second audit is identical apart from run metadata
@@ -287,9 +330,7 @@ def test_decision_rule_with_real_confidence(seed):
     contradicted = sum(
         oracle_verification(w, c)[0] is VerificationStatus.CONTRADICTED for c in w.proposal.claims
     )
-    expected_blockers = (
-        len(oracle_unresolved(w)) + sum(r.on_missing != "flag" for r in w.rules) + contradicted
-    )
+    expected_blockers = len(oracle_unresolved(w)) + oracle_policy_blockers(w) + contradicted
     assert len(result.verdict.blockers) == expected_blockers
     if expected_blockers:
         assert result.decision is Decision.ESCALATE_TO_HUMAN
@@ -308,6 +349,8 @@ def test_generated_cases_cover_every_branch_of_interest():
         seen |= {f"status:{v.status}" for v in r.trace.verifications}
         seen.add(f"unresolved:{bool(r.trace.unresolved_refs)}")
         seen |= {f"effect:{pr.effect}" for pr in r.trace.policy_results}
+        seen |= {f"policy:{pr.status}" for pr in r.trace.policy_results}
+        seen |= {f"missing:{m.reason}" for m in r.trace.missing_info}
         seen |= {f"shared:{s.case_id is None}" for s in r.trace.sources}
         seen.add(f"tool_calls:{bool(w.proposal.tool_calls)}")
     assert seen >= {
@@ -324,6 +367,10 @@ def test_generated_cases_cover_every_branch_of_interest():
         "effect:deny",
         "effect:escalate",
         "effect:flag",
+        "policy:pass",
+        "policy:not_evaluable",
+        "missing:absent",
+        "missing:unverified",
         "shared:True",
         "shared:False",
         "tool_calls:True",

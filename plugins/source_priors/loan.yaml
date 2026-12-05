@@ -1,0 +1,20 @@
+# Source reliability priors for the loan demo (ADR-016).
+#
+# HAND-SET ASSUMPTIONS, not learned values (see expense.yaml). They weigh conflicting
+# evidence (ADR-026) until the feedback phase updates them from outcomes.
+
+default: {alpha: 1, beta: 1}
+
+priors:
+  paystub:
+    alpha: 8
+    beta: 2
+    note: Issued by the employer's payroll; scans are sometimes misread or edited.
+  db.loan_applications:
+    alpha: 6
+    beta: 4
+    note: Typed in by the applicant; self-reported figures are often rounded or optimistic.
+  api.credit_bureau:
+    alpha: 19
+    beta: 1
+    note: Credit bureau system of record for scores and reported obligations.

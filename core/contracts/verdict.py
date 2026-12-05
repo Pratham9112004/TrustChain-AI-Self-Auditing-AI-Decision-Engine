@@ -29,7 +29,7 @@ from core.contracts.findings import (
     Omission,
     VerificationStatus,
 )
-from core.contracts.ids import GraphNodeId, ProposalId, VerdictId
+from core.contracts.ids import GraphNodeId, IdPrefix, ProposalId, VerdictId, kind_of
 from core.contracts.policy import PolicyResult, RuleEffect
 from core.contracts.rationale import Rationale
 
@@ -38,6 +38,7 @@ class BlockerCode(StrEnum):
     POLICY_DENY = "policy_deny"  # subject: policy result with effect DENY
     POLICY_ESCALATE = "policy_escalate"  # subject: policy result with effect ESCALATE
     UNRESOLVED_CONFLICT = "unresolved_conflict"  # subject: conflict
+    CLAIM_OUTWEIGHED = "claim_outweighed"  # subject: resolved conflict an agent claim lost
     BLOCKING_MISSING_INFO = "blocking_missing_info"  # subject: missing info
     CLAIM_CONTRADICTED = "claim_contradicted"  # subject: verification with CONTRADICTED
     MATERIAL_OMISSION = "material_omission"  # subject: omission (a material fact left out)
@@ -73,6 +74,47 @@ _EFFECT_BLOCKER = {
 }
 
 
+def finding_blockers(
+    *,
+    policy_results: Iterable[PolicyResult],
+    conflicts: Iterable[Conflict],
+    missing_info: Iterable[MissingInfo],
+    verifications: Iterable[ClaimVerification],
+    omissions: Iterable[Omission],
+    unresolved_refs: Iterable[str],
+) -> tuple[Blocker, ...]:
+    """Blockers that come from the audit's findings: every kind except LOW_CONFIDENCE."""
+    conflicts = tuple(conflicts)
+    out = [
+        Blocker(code=_EFFECT_BLOCKER[pr.effect], subject=pr.id)
+        for pr in policy_results
+        if pr.effect in _EFFECT_BLOCKER
+    ]
+    out += [
+        Blocker(code=BlockerCode.UNRESOLVED_CONFLICT, subject=c.id)
+        for c in conflicts
+        if not c.resolved
+    ]
+    out += [
+        Blocker(code=BlockerCode.CLAIM_OUTWEIGHED, subject=c.id)
+        for c in conflicts
+        if any(kind_of(x) is IdPrefix.AGENT_CLAIM for x in c.rejected_claim_ids)
+    ]
+    out += [
+        Blocker(code=BlockerCode.BLOCKING_MISSING_INFO, subject=m.id)
+        for m in missing_info
+        if m.impact is MissingImpact.BLOCKING
+    ]
+    out += [
+        Blocker(code=BlockerCode.CLAIM_CONTRADICTED, subject=v.id)
+        for v in verifications
+        if v.status is VerificationStatus.CONTRADICTED
+    ]
+    out += [Blocker(code=BlockerCode.MATERIAL_OMISSION, subject=o.id) for o in omissions]
+    out += [Blocker(code=BlockerCode.UNRESOLVED_REFERENCE, subject=ref) for ref in unresolved_refs]
+    return tuple(out)
+
+
 def compute_blockers(
     *,
     policy_results: Iterable[PolicyResult],
@@ -88,31 +130,17 @@ def compute_blockers(
     This is the single definition of the blocker rules. The auditor engine calls it to
     build a verdict, and ``AuditTrace`` calls it to check one, so the two can't drift.
     """
-    out = [
-        Blocker(code=_EFFECT_BLOCKER[pr.effect], subject=pr.id)
-        for pr in policy_results
-        if pr.effect in _EFFECT_BLOCKER
-    ]
-    out += [
-        Blocker(code=BlockerCode.UNRESOLVED_CONFLICT, subject=c.id)
-        for c in conflicts
-        if not c.resolved
-    ]
-    out += [
-        Blocker(code=BlockerCode.BLOCKING_MISSING_INFO, subject=m.id)
-        for m in missing_info
-        if m.impact is MissingImpact.BLOCKING
-    ]
-    out += [
-        Blocker(code=BlockerCode.CLAIM_CONTRADICTED, subject=v.id)
-        for v in verifications
-        if v.status is VerificationStatus.CONTRADICTED
-    ]
-    out += [Blocker(code=BlockerCode.MATERIAL_OMISSION, subject=o.id) for o in omissions]
-    out += [Blocker(code=BlockerCode.UNRESOLVED_REFERENCE, subject=ref) for ref in unresolved_refs]
+    out = finding_blockers(
+        policy_results=policy_results,
+        conflicts=conflicts,
+        missing_info=missing_info,
+        verifications=verifications,
+        omissions=omissions,
+        unresolved_refs=unresolved_refs,
+    )
     if confidence.below_threshold:
-        out.append(Blocker(code=BlockerCode.LOW_CONFIDENCE, subject=None))
-    return tuple(out)
+        out += (Blocker(code=BlockerCode.LOW_CONFIDENCE, subject=None),)
+    return out
 
 
 class Verdict(Contract):

@@ -9,11 +9,15 @@ Two kinds of observation (``obs_`` claims):
 
 - **read**: one field read from one evidence item, citing it;
 - **derived**: a pack derivation recomputed from read (or earlier derived) observations,
-  when every input field is observed and all observations of each input agree.
+  when every input field is observed. If the readings of an input disagree, the value is
+  derived once per combination of distinct readings (ADR-026): the disagreement then
+  reaches the derived field as well, where conflict detection weighs it like any other,
+  instead of leaving the derived field with no value at all.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -125,50 +129,84 @@ def read_observations(reader: FieldMapReader, evidence: Iterable[Evidence]) -> l
     return out
 
 
+#: Most combinations of disagreeing readings one derivation is computed for.
+MAX_COMBINATIONS = 16
+
+
+def _distinct_readings(found: list[Claim], spec) -> list[Claim]:
+    """One representative (the first by id) per group of agreeing observations, grouped
+    greedily against each group's first member, as conflict sides are."""
+    groups: list[Claim] = []
+    for o in found:
+        if not any(
+            compare(o.value, g.value, spec, claimed_unit=o.unit, observed_unit=g.unit).agreement
+            is Agreement.AGREE
+            for g in groups
+        ):
+            groups.append(o)
+    return groups
+
+
+def _readings_used(o: Claim, by_id: Mapping[str, Claim]) -> set[tuple[str, str]]:
+    """(field, observation id) of ``o`` and of everything it was derived from."""
+    out = {(o.field, o.id)}
+    for parent in o.derived_from:
+        out |= _readings_used(by_id[parent], by_id)
+    return out
+
+
+def _consistent(inputs: Iterable[Claim], by_id: Mapping[str, Claim]) -> bool:
+    """False if the inputs rest on two different readings of one field (e.g. a ratio
+    derived from one income reading, combined with another income reading)."""
+    seen: dict[str, str] = {}
+    for o in inputs:
+        for field, oid in _readings_used(o, by_id):
+            if seen.setdefault(field, oid) != oid:
+                return False
+    return True
+
+
 def derive_observations(
     pack: VerificationPack, observations: list[Claim]
 ) -> tuple[list[Claim], list[str]]:
     """Recompute the pack's derivations. Returns (derived observations, notes on skips)."""
     pool = list(observations)
+    by_id = {o.id: o for o in pool}
     derived: list[Claim] = []
     notes: list[str] = []
     for name, d in pack.derivations_in_order():
-        inputs: list[Claim] = []
-        values: dict[str, float] = {}
+        options: list[list[Claim]] = []
         for f in d.inputs:
             found = sorted((o for o in pool if o.field == f), key=lambda o: o.id)
             if not found:
                 notes.append(f"{name}: {f} is not observed")
                 break
-            spec = pack.fields[f]
-            first = found[0]
-            if any(
-                compare(
-                    o.value, first.value, spec, claimed_unit=o.unit, observed_unit=first.unit
-                ).agreement
-                is not Agreement.AGREE
-                for o in found[1:]
-            ):
-                notes.append(f"{name}: observations of {f} disagree")
-                break
-            assert isinstance(first.value, int | float)
-            inputs.append(first)
-            values[f] = float(first.value)
+            options.append(_distinct_readings(found, pack.fields[f]))
         else:
-            result = d.compute(values)
-            if result is None:
-                notes.append(f"{name}: undefined (division by zero)")
+            combos = [c for c in itertools.product(*options) if _consistent(c, by_id)]
+            if len(combos) > MAX_COMBINATIONS:
+                notes.append(f"{name}: more than {MAX_COMBINATIONS} combinations of readings")
                 continue
-            obs = Claim(
-                id=make_id(IdPrefix.OBSERVATION, "derived", name, [o.id for o in inputs]),
-                field=d.output,
-                value=result,
-                unit=pack.fields[d.output].unit,
-                derived_from=tuple(o.id for o in inputs),
-                derivation=name,
-            )
-            derived.append(obs)
-            pool.append(obs)
+            for inputs in combos:
+                values: dict[str, float] = {}
+                for f, o in zip(d.inputs, inputs, strict=True):
+                    assert isinstance(o.value, int | float)
+                    values[f] = float(o.value)
+                result = d.compute(values)
+                if result is None:
+                    notes.append(f"{name}: undefined (division by zero)")
+                    continue
+                obs = Claim(
+                    id=make_id(IdPrefix.OBSERVATION, "derived", name, [o.id for o in inputs]),
+                    field=d.output,
+                    value=result,
+                    unit=pack.fields[d.output].unit,
+                    derived_from=tuple(o.id for o in inputs),
+                    derivation=name,
+                )
+                derived.append(obs)
+                pool.append(obs)
+                by_id[obs.id] = obs
     return derived, notes
 
 

@@ -526,7 +526,7 @@ def test_result_claims_must_cover_rule_field(minimal):
     )
     minimal["steps"][1]["outputs"].append("obs_y")
     minimal["policy_results"][0]["claim_ids"] = ["obs_y"]
-    expect_invalid(minimal, "none of its claims is about rule field x.amount")
+    expect_invalid(minimal, "uses obs_y about x.other, not rule field x.amount")
 
 
 def test_every_rule_needs_exactly_one_result(minimal):

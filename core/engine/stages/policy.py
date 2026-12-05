@@ -1,41 +1,55 @@
-"""Stage 4: evaluate the policy snapshot. STUB.
+"""Stage ``evaluate_policy``: every snapshotted rule -> PASS / FAIL / NOT_EVALUABLE.
 
-The trace needs exactly one result per snapshotted rule. Without an evaluator,
-NOT_EVALUABLE is the only honest status, and the rule's ``on_missing`` effect (by
-default escalate) applies. The default pipeline has an empty snapshot.
+The rule semantics live in ``core.policy.evaluate`` (ADR-025). Rules are evaluated only
+on usable claims, with the conflicts found by the previous stage deciding which values
+count; an LLM never takes part.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import ClassVar
 
-from core.contracts import IdPrefix, PolicyResult, PolicyStatus, StepKind, make_id
+from core.contracts import StepKind
 from core.engine.context import AuditContext
 from core.engine.stage import StageOutput
+from core.policy.evaluate import evaluate_policy
+from core.verification.usable import UsableClaims
 
 
-class StubPolicyEvaluator:
-    name: ClassVar[str] = "stub_policy"
-    version: ClassVar[str] = "0.1.0"
+class PolicyEvaluator:
+    name: ClassVar[str] = "policy_engine"
+    version: ClassVar[str] = "1.0.0"
     step_kind: ClassVar[StepKind | None] = StepKind.EVALUATE_POLICY
     writes: ClassVar[frozenset[str]] = frozenset({"policy_results"})
 
     def run(self, ctx: AuditContext) -> StageOutput:
-        results = tuple(
-            PolicyResult(
-                id=make_id(IdPrefix.POLICY_RESULT, ctx.proposal_hash, rule.id, rule.version),
-                rule_id=rule.id,
-                rule_version=rule.version,
-                status=PolicyStatus.NOT_EVALUABLE,
-                effect=rule.on_missing,
-            )
-            for rule in ctx.policy_rules
+        usable = UsableClaims(
+            ctx.proposal, ctx.observations, ctx.verifications, ctx.evidence, ctx.sources
         )
+        results = evaluate_policy(
+            ctx.policy_rules,
+            proposal=ctx.proposal,
+            sources=ctx.sources,
+            usable=usable,
+            conflicts=ctx.conflicts,
+            proposal_hash=ctx.proposal_hash,
+        )
+        pack = ctx.component_versions.policy_pack
+        if not results:
+            summary = f"Policy pack {pack} has no rules for this task; nothing evaluated."
+        else:
+            counts = Counter(r.status.value for r in results)
+            summary = f"Evaluated {len(results)} rule(s) of {pack}: " + ", ".join(
+                f"{n} {s}" for s, n in sorted(counts.items())
+            )
+            summary += "."
         return StageOutput(
-            summary=(
-                f"Policy evaluation is not implemented yet (stub); {len(results)} rule(s) "
-                "recorded as not evaluable."
-            ),
+            summary=summary,
             updates={"policy_results": results},
-            inputs=tuple(r.id for r in ctx.policy_rules),
+            inputs=(
+                *(r.id for r in ctx.policy_rules),
+                *(c for r in results for c in r.claim_ids),
+                *(c.id for c in ctx.conflicts),
+            ),
         )

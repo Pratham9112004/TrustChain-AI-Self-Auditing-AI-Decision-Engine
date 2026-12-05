@@ -8,7 +8,7 @@ can change or remove what an earlier stage produced.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from core.contracts import (
@@ -29,6 +29,8 @@ from core.contracts import (
     Verdict,
 )
 from core.engine.store import EvidenceStore
+from core.evidence.reliability import SourceRegistry
+from core.policy.pack import PolicyPack
 from core.verification.pack import VerificationPack
 
 #: Context fields that stages may fill, each by exactly one stage (checked by the pipeline).
@@ -63,6 +65,10 @@ class AuditContext:
     clock: Callable[[], datetime]
     #: The domain verification pack for this task kind, if any (selected by the pipeline).
     pack: VerificationPack | None = None
+    #: The policy pack the rules came from, if any (selected by the pipeline).
+    policy: PolicyPack | None = None
+    #: Source reliability priors used to weigh conflicting evidence.
+    reliability: SourceRegistry = field(default_factory=SourceRegistry)
 
     # ---- artifacts, filled by stages in pipeline order
     sources: tuple[Source, ...] = ()

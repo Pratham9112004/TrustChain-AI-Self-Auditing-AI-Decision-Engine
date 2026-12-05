@@ -1,18 +1,39 @@
-"""Declarative policy rules and their evaluation results (ADR-008).
+"""Declarative policy rules and their evaluation results (ADR-008, ADR-025).
 
-Rules are data (field, operator, operand), not code, so they can be shipped in policy
-packs, snapshotted into every trace, diffed between versions, and evaluated by a
-deterministic engine that neither the agent nor an LLM can override (principle 3).
+Rules are data, not code, so they can be shipped in policy packs, snapshotted into every
+trace, diffed between versions, and evaluated by a deterministic engine that neither the
+agent nor an LLM can override (principle 4). A rule is one of five generic kinds, told
+apart by ``kind``:
+
+- ``threshold``: a field compared with a constant (``applicant.dti le 0.43``);
+- ``required_evidence``: a field must be established by the audit at all;
+- ``forbidden``: tools the agent must not call, tool-output sources that must not be in
+  the case file, and decisions the agent may not propose on its own;
+- ``human_approval``: above a limit a human must decide (fails with ESCALATE only);
+- ``source_requirement``: a field must be read from given source types, or from at
+  least N distinct sources.
+
+No kind contains domain logic: the field paths, limits, tool names and source types all
+come from the pack.
 """
 
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from core.contracts.common import Contract, FieldPath, NonEmptyText, ScalarValue, Version
-from core.contracts.ids import ClaimId, PolicyResultId, RuleId
+from core.contracts.common import (
+    Contract,
+    Decision,
+    FieldPath,
+    NonEmptyText,
+    ScalarValue,
+    Slug,
+    Version,
+)
+from core.contracts.ids import ClaimId, EvidenceId, GraphNodeId, PolicyResultId, RuleId
 
 
 class Operator(StrEnum):
@@ -43,23 +64,70 @@ class RuleEffect(StrEnum):
 
 BLOCKING_EFFECTS = frozenset({RuleEffect.DENY, RuleEffect.ESCALATE})
 
+#: How strongly an effect restricts the decision; used to rank missing information.
+EFFECT_WEIGHT: dict[RuleEffect | None, int] = {
+    None: 0,
+    RuleEffect.FLAG: 1,
+    RuleEffect.ESCALATE: 2,
+    RuleEffect.DENY: 3,
+}
 
-class PolicyRule(Contract):
+
+class RuleKind(StrEnum):
+    THRESHOLD = "threshold"
+    REQUIRED_EVIDENCE = "required_evidence"
+    FORBIDDEN = "forbidden"
+    HUMAN_APPROVAL = "human_approval"
+    SOURCE_REQUIREMENT = "source_requirement"
+
+
+#: Kinds that read one field from the audit's usable claims.
+FIELD_RULE_KINDS = frozenset(RuleKind) - {RuleKind.FORBIDDEN}
+
+
+class BasePolicyRule(Contract):
+    """What every rule kind shares: identity, severity and the effect of each status."""
+
     id: RuleId
     version: Version
     description: NonEmptyText
-    field: FieldPath
-    operator: Operator
-    operand: ScalarValue | tuple[ScalarValue, ...]
     severity: RuleSeverity
     on_fail: RuleEffect
     on_missing: RuleEffect = Field(
         default=RuleEffect.ESCALATE,
-        description="Effect when the field has no usable claim (rule NOT_EVALUABLE).",
+        description="Effect when the rule cannot be evaluated (status NOT_EVALUABLE).",
+    )
+
+    @property
+    def reads(self) -> tuple[str, ...]:
+        """Field paths the rule reads from the audit's usable claims."""
+        field = getattr(self, "field", None)
+        return (field,) if isinstance(field, str) else ()
+
+    @model_validator(mode="after")
+    def _severity_fits_effect(self) -> BasePolicyRule:
+        if self.severity is RuleSeverity.HARD and self.on_fail is RuleEffect.FLAG:
+            raise ValueError(f"rule {self.id}: a hard rule cannot merely FLAG on failure")
+        if self.severity is RuleSeverity.SOFT and self.on_fail is RuleEffect.DENY:
+            raise ValueError(f"rule {self.id}: a soft rule cannot DENY; make it hard")
+        return self
+
+
+class ThresholdRule(BasePolicyRule):
+    """``field <operator> operand``, on every usable value of the field."""
+
+    kind: Literal["threshold"] = "threshold"
+    field: FieldPath
+    operator: Operator
+    operand: ScalarValue | tuple[ScalarValue, ...]
+    unit: str | None = Field(
+        default=None,
+        description="Unit the operand is in. A value in another (or no) unit is not "
+        "comparable, so the rule is not evaluable on it; nothing is converted.",
     )
 
     @model_validator(mode="after")
-    def _well_formed(self) -> PolicyRule:
+    def _well_formed(self) -> ThresholdRule:
         op, operand = self.operator, self.operand
         if op in SET_OPERATORS and not isinstance(operand, tuple):
             raise ValueError(f"rule {self.id}: '{op}' needs a list operand")
@@ -69,17 +137,101 @@ class PolicyRule(Contract):
             isinstance(operand, bool) or not isinstance(operand, int | float)
         ):
             raise ValueError(f"rule {self.id}: '{op}' needs a numeric operand")
-        if self.severity is RuleSeverity.HARD and self.on_fail is RuleEffect.FLAG:
-            raise ValueError(f"rule {self.id}: a hard rule cannot merely FLAG on failure")
-        if self.severity is RuleSeverity.SOFT and self.on_fail is RuleEffect.DENY:
-            raise ValueError(f"rule {self.id}: a soft rule cannot DENY; make it hard")
+        if self.unit is not None and op not in NUMERIC_OPERATORS:
+            raise ValueError(f"rule {self.id}: a unit only applies to numeric operators")
         return self
+
+
+class RequiredEvidenceRule(BasePolicyRule):
+    """The audit must establish ``field``: an auditor observation or a SUPPORTED claim.
+
+    It passes or fails, never "not evaluable": absence is exactly what it checks.
+    """
+
+    kind: Literal["required_evidence"] = "required_evidence"
+    field: FieldPath
+
+
+class ForbiddenRule(BasePolicyRule):
+    """Things the agent must not do. Fails if any listed item is found.
+
+    ``tools`` are matched against the tool calls the agent reports; ``source_types``
+    against the sources in the case file, so a forbidden tool whose output was ingested
+    is caught even if the agent does not report the call; ``decisions`` against the
+    proposed decision (e.g. an agent may not deny on its own).
+    """
+
+    kind: Literal["forbidden"] = "forbidden"
+    tools: tuple[Slug, ...] = ()
+    source_types: tuple[Slug, ...] = ()
+    decisions: tuple[Decision, ...] = ()
+
+    @model_validator(mode="after")
+    def _forbids_something(self) -> ForbiddenRule:
+        if not (self.tools or self.source_types or self.decisions):
+            raise ValueError(f"rule {self.id}: forbids nothing (tools, source_types, decisions)")
+        for name, items in (
+            ("tools", self.tools),
+            ("source_types", self.source_types),
+            ("decisions", self.decisions),
+        ):
+            if len(set(items)) != len(items):
+                raise ValueError(f"rule {self.id}: {name} lists an item twice")
+        return self
+
+
+class HumanApprovalRule(BasePolicyRule):
+    """Above ``above`` (strictly), a human must make the decision: the rule fails with
+    ESCALATE. A threshold rule could fail with DENY; this kind cannot."""
+
+    kind: Literal["human_approval"] = "human_approval"
+    field: FieldPath
+    above: float
+    unit: str | None = Field(default=None, description="Unit of ``above``; see ThresholdRule.")
+
+    @model_validator(mode="after")
+    def _escalates(self) -> HumanApprovalRule:
+        if self.on_fail is not RuleEffect.ESCALATE:
+            raise ValueError(f"rule {self.id}: a human-approval rule fails with ESCALATE")
+        return self
+
+
+class SourceRequirementRule(BasePolicyRule):
+    """``field`` must be read from at least ``min_sources`` distinct sources, counting only
+    sources of ``source_types`` when that list is given."""
+
+    kind: Literal["source_requirement"] = "source_requirement"
+    field: FieldPath
+    source_types: tuple[Slug, ...] = ()
+    min_sources: int = Field(default=1, ge=1)
+
+    @model_validator(mode="after")
+    def _requires_something(self) -> SourceRequirementRule:
+        if not self.source_types and self.min_sources < 2:
+            raise ValueError(
+                f"rule {self.id}: give source_types or min_sources >= 2; otherwise this is "
+                "a required_evidence rule"
+            )
+        if len(set(self.source_types)) != len(self.source_types):
+            raise ValueError(f"rule {self.id}: source_types lists a type twice")
+        return self
+
+
+#: One policy rule. JSON/YAML input selects the kind by its ``kind`` key.
+PolicyRule = Annotated[
+    ThresholdRule
+    | RequiredEvidenceRule
+    | ForbiddenRule
+    | HumanApprovalRule
+    | SourceRequirementRule,
+    Field(discriminator="kind"),
+]
 
 
 class PolicyStatus(StrEnum):
     PASS = "pass"
     FAIL = "fail"
-    NOT_EVALUABLE = "not_evaluable"  # no usable claim for the rule's field
+    NOT_EVALUABLE = "not_evaluable"  # no usable value, or usable values disagree on it
 
 
 class PolicyResult(Contract):
@@ -94,10 +246,21 @@ class PolicyResult(Contract):
             "claims only (checked by the trace)."
         ),
     )
+    evidence_ids: tuple[EvidenceId, ...] = Field(
+        default=(),
+        description="The evidence those claims rest on (recomputed and checked by the trace).",
+    )
+    subject_ids: tuple[GraphNodeId, ...] = Field(
+        default=(),
+        description="Other nodes the rule judged: the proposal, tool calls, sources.",
+    )
     observed_value: ScalarValue = None
     effect: RuleEffect | None = Field(
         default=None,
         description="Effect applied: None on PASS, else the rule's on_fail/on_missing.",
+    )
+    explanation: NonEmptyText | None = Field(
+        default=None, description="Why the rule got this status, in words."
     )
 
     @model_validator(mode="after")
@@ -106,6 +269,11 @@ class PolicyResult(Contract):
             raise ValueError(f"policy result {self.id}: PASS must not carry an effect")
         if self.status is not PolicyStatus.PASS and self.effect is None:
             raise ValueError(f"policy result {self.id}: {self.status} must carry an effect")
-        if self.status is not PolicyStatus.NOT_EVALUABLE and not self.claim_ids:
-            raise ValueError(f"policy result {self.id}: an evaluated rule must cite its claims")
+        for name, ids in (
+            ("claim_ids", self.claim_ids),
+            ("evidence_ids", self.evidence_ids),
+            ("subject_ids", self.subject_ids),
+        ):
+            if len(set(ids)) != len(ids):
+                raise ValueError(f"policy result {self.id}: {name} lists an id twice")
         return self

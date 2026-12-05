@@ -244,11 +244,22 @@ class ClaimChecker:
                 f"The auditor did not observe every input of {claim.derivation} itself "
                 "(or its observations disagree), so it could not recompute the value.",
             )
-        obs = recomputed[0]
+        # If the inputs' readings disagree there is one derived observation per reading
+        # (ADR-026): compare with the one built from the readings that supported the
+        # claim's own inputs; if none was, with all of them, and any contradiction wins.
+        backing = {o for p in claim.derived_from for o in self.done[p].observation_ids}
+        own = [o for o in recomputed if set(o.derived_from) <= backing]
         spec = self.spec_for(claim)
-        cmp = compare(claim.value, obs.value, spec, claimed_unit=claim.unit, observed_unit=obs.unit)
-        if cmp.agreement is Agreement.UNDECIDED:
-            return unsupported(R.UNPARSEABLE, m, f"Cannot compare: {cmp.explanation}.")
+        compared = [
+            (o, compare(claim.value, o.value, spec, claimed_unit=claim.unit, observed_unit=o.unit))
+            for o in own or recomputed
+        ]
+        decided = [(o, c) for o, c in compared if c.agreement is not Agreement.UNDECIDED]
+        if not decided:
+            return unsupported(R.UNPARSEABLE, m, f"Cannot compare: {compared[0][1].explanation}.")
+        obs, cmp = next(
+            ((o, c) for o, c in decided if c.agreement is Agreement.CONTRADICT), decided[0]
+        )
         status = S.SUPPORTED if cmp.agreement is Agreement.AGREE else S.CONTRADICTED
         return Ruling(
             status,

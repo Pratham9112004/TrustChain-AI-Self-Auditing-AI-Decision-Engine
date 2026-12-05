@@ -29,6 +29,7 @@ from tests.engine.builders import (
     rule,
     source,
     standard_store,
+    store,
 )
 
 SCHEMAS = Path(__file__).resolve().parents[2] / "docs" / "schemas"
@@ -152,24 +153,43 @@ def test_unicode_and_free_form_context_are_preserved_and_hashed():
 # ---------------------------------------------------------------------- policy snapshot
 
 
+#: A claim about another field: the rule on x.amount has nothing to read.
+OFF_FIELD = proposal([claim("clm_a", "ev_1", field="x.other")])
+
+
 @pytest.mark.parametrize(
     ("on_missing", "expected"),
     [
-        ("escalate", {BlockerCode.POLICY_ESCALATE, BlockerCode.LOW_CONFIDENCE}),
-        ("flag", {BlockerCode.LOW_CONFIDENCE}),
+        (
+            "escalate",
+            {
+                BlockerCode.POLICY_ESCALATE,
+                BlockerCode.BLOCKING_MISSING_INFO,
+                BlockerCode.LOW_CONFIDENCE,
+            },
+        ),
+        ("flag", {BlockerCode.LOW_CONFIDENCE}),  # the missing item only degrades
     ],
 )
 def test_each_rule_effect_maps_to_the_right_blocker(on_missing, expected):
-    result = audit(proposal([claim("clm_a", "ev_1")]), rules=[rule(on_missing=on_missing)])
+    result = audit(OFF_FIELD, rules=[rule(on_missing=on_missing)])
     assert blocker_codes(result) == expected
     assert result.decision is Decision.ESCALATE_TO_HUMAN
 
 
 def test_a_denying_rule_blocks_but_the_stub_still_escalates():
     # A hard rule may deny when its field is missing; the stub decider escalates anyway.
-    result = audit(proposal([claim("clm_a", "ev_1")]), rules=[rule(on_missing="deny")])
+    result = audit(OFF_FIELD, rules=[rule(on_missing="deny")])
     assert BlockerCode.POLICY_DENY in blocker_codes(result)
     assert result.decision is Decision.ESCALATE_TO_HUMAN
+
+
+def test_a_failing_rule_denies_on_the_supported_value():
+    over = store(source(), evidence(content="amount: 250"))
+    result = audit(proposal([claim("clm_a", "ev_1", value=250)]), over, rules=[rule()])
+    (pr,) = result.trace.policy_results
+    assert (pr.status.value, pr.effect.value, pr.observed_value) == ("fail", "deny", 250)
+    assert BlockerCode.POLICY_DENY in blocker_codes(result)
 
 
 def test_rationale_citing_rules_inside_and_outside_the_snapshot():

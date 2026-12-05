@@ -11,18 +11,22 @@ only by ID (ADR-004). On construction the trace checks that:
    either resolves or is listed in ``unresolved_refs`` -- exactly those (ADR-006);
 3. every agent claim is verified exactly once, against all of its resolvable citations,
    and every evidence quote a verification rests on re-reads exactly from that evidence;
-4. policy, predictions and conflict resolutions use only auditor observations or
-   SUPPORTED agent claims -- never an unverified assertion;
+4. policy, predictions and conflicts use only auditor observations or SUPPORTED
+   agent claims -- never an unverified assertion;
 5. every omission is about a field no agent claim covers, backed by observations of it;
-6. every auditor finding is produced by exactly one audit step, the steps form an
+6. every policy result fits its rule's kind, and the evidence it lists is exactly the
+   evidence its claims rest on; forbidden-rule results are recomputed outright;
+7. the missing-information ranking (what each item would clear, whether it alone would
+   unblock, the order) is recomputed from the findings and the verdict;
+8. every auditor finding is produced by exactly one audit step, the steps form an
    ordered DAG, and a single final DECIDE step outputs the verdict;
-7. the verdict's blockers equal the blockers recomputed from the graph, so the
+9. the verdict's blockers equal the blockers recomputed from the graph, so the
    verdict's safety rules (see ``verdict.py``) apply to the real findings.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from enum import StrEnum
 from typing import Literal, NamedTuple
 
@@ -51,7 +55,17 @@ from core.contracts.ids import (
     TraceId,
     kind_of,
 )
-from core.contracts.policy import PolicyResult, PolicyRule, PolicyStatus
+from core.contracts.policy import (
+    EFFECT_WEIGHT,
+    FIELD_RULE_KINDS,
+    BasePolicyRule,
+    ForbiddenRule,
+    PolicyResult,
+    PolicyRule,
+    PolicyStatus,
+    RequiredEvidenceRule,
+    RuleKind,
+)
 from core.contracts.proposal import DecisionProposal
 from core.contracts.verdict import Blocker, BlockerCode, Verdict, compute_blockers
 
@@ -90,6 +104,9 @@ class ComponentVersions(Contract):
     verification_pack: Version | None = Field(
         default=None, description="Domain verification pack id@version, if one was used."
     )
+    source_priors: Version | None = Field(
+        default=None, description="Source reliability priors used to weigh conflicts."
+    )
     extractor: Version | None = None
     risk_model: Version | None = None
     llm: str | None = Field(default=None, description="Model id + prompt version, if used.")
@@ -127,9 +144,12 @@ class EdgeRelation(StrEnum):
     BASED_ON = "based_on"  # omission -> observation
     EVALUATES = "evaluates"  # policy result -> rule
     USES = "uses"  # policy result / prediction -> claim
+    RESTS_ON = "rests_on"  # policy result -> evidence its claims rest on
+    JUDGED = "judged"  # policy result -> proposal / tool call / source it judged
     INVOLVES = "involves"  # conflict -> claim
     RESOLVED_TO = "resolved_to"  # conflict -> claim
     REQUIRED_BY = "required_by"  # missing info -> rule
+    WOULD_CLEAR = "would_clear"  # missing info -> blocking finding it would clear
     STEP_INPUT = "step_input"  # step -> any node
     STEP_OUTPUT = "step_output"  # step -> any node
     JUDGES = "judges"  # verdict -> proposal
@@ -150,6 +170,80 @@ def compute_input_fingerprint(proposal_hash: str, sources: tuple[Source, ...]) -
         "sources": sorted([s.id, s.content_hash] for s in sources),
     }
     return content_hash(canonical_json(payload))
+
+
+def claim_evidence(
+    claim_id: str,
+    claims: Mapping[str, Claim],
+    verifications: Mapping[str, ClaimVerification],
+) -> tuple[str, ...]:
+    """The evidence a usable claim rests on, sorted.
+
+    An observation rests on the evidence it was read from, or for a derived one on that
+    of its inputs. An agent claim rests on what its verification decided on: the
+    evidence its quotes come from and that of the observations it was compared with.
+    """
+    out: set[str] = set()
+    seen: set[str] = set()
+
+    def visit(cid: str) -> None:
+        if cid in seen:
+            return
+        seen.add(cid)
+        claim = claims.get(cid)
+        if claim is None:
+            return
+        out.update(claim.evidence_ids if claim.author is IdPrefix.OBSERVATION else ())
+        for parent in claim.derived_from:
+            visit(parent)
+        v = verifications.get(cid)
+        if claim.author is IdPrefix.AGENT_CLAIM and v is not None:
+            out.update(q.evidence_id for q in v.citations)
+            for o in v.observation_ids:
+                visit(o)
+
+    visit(claim_id)
+    return tuple(sorted(out))
+
+
+def forbidden_findings(
+    rule: ForbiddenRule, proposal: DecisionProposal, sources: Iterable[Source]
+) -> tuple[str, ...]:
+    """What a forbidden rule finds, in order: the proposal (if its decision is forbidden),
+    the tool calls of forbidden tools, then case sources of forbidden types."""
+    out = [proposal.id] if proposal.proposed_decision in rule.decisions else []
+    out += [t.id for t in proposal.tool_calls if t.tool in rule.tools]
+    out += [s.id for s in sources if s.source_type in rule.source_types]
+    return tuple(out)
+
+
+def clearable_by(
+    item: MissingInfo,
+    policy_results: Iterable[PolicyResult],
+    conflicts: Iterable[Conflict],
+) -> frozenset[str]:
+    """Findings that supplying ``item`` could clear: the results of the rules that need
+    it, unresolved conflicts about its field, and the item itself."""
+    out = {pr.id for pr in policy_results if pr.rule_id in item.required_by}
+    out |= {c.id for c in conflicts if not c.resolved and item.field in c.fields}
+    return frozenset(out | {item.id})
+
+
+def missing_info_order_key(
+    item: MissingInfo, rules: Mapping[str, BasePolicyRule]
+) -> tuple[bool, int, int, str]:
+    """Sort key of the missing-information ranking (ADR-027), most decisive first:
+
+    1. items that alone would clear every finding blocker;
+    2. then the most blockers cleared;
+    3. then the strongest effect among the rules that need the item (deny > escalate >
+       flag), i.e. the biggest swing if the item turns out unfavourable;
+    4. then the field name, so the order is total.
+    """
+    worst = max(
+        (EFFECT_WEIGHT[rules[r].on_fail] for r in item.required_by if r in rules), default=0
+    )
+    return (not item.unblocks, -len(item.would_clear), -worst, item.field)
 
 
 #: Blocker codes whose subject is a node of the graph (and becomes a BLOCKED_BY edge).
@@ -252,12 +346,15 @@ class AuditTrace(Contract):
         for pr in self.policy_results:
             edges.append(Edge(pr.id, pr.rule_id, r.EVALUATES))
             edges += [Edge(pr.id, c, r.USES) for c in pr.claim_ids]
+            edges += [Edge(pr.id, e, r.RESTS_ON) for e in pr.evidence_ids]
+            edges += [Edge(pr.id, x, r.JUDGED) for x in pr.subject_ids]
         for cf in self.conflicts:
             edges += [Edge(cf.id, c, r.INVOLVES) for c in cf.claim_ids]
             if cf.resolution:
                 edges.append(Edge(cf.id, cf.resolution.chosen_claim_id, r.RESOLVED_TO))
         for m in self.missing_info:
             edges += [Edge(m.id, rule, r.REQUIRED_BY) for rule in m.required_by]
+            edges += [Edge(m.id, x, r.WOULD_CLEAR) for x in m.would_clear]
         if self.prediction is not None:
             pred = self.prediction
             edges += [Edge(pred.id, c, r.USES) for c in pred.input_claim_ids]
@@ -348,6 +445,7 @@ class AuditTrace(Contract):
         errors += self._omission_errors()
         errors += self._usage_errors(nodes)
         errors += self._policy_errors(nodes)
+        errors += self._missing_errors()
         errors += self._step_errors(nodes)
         errors += self._verdict_errors()
         return errors
@@ -446,7 +544,7 @@ class AuditTrace(Contract):
         ]
         if self.prediction is not None:
             uses += [(self.prediction.id, c) for c in self.prediction.input_claim_ids]
-        uses += [(cf.id, cf.resolution.chosen_claim_id) for cf in self.conflicts if cf.resolution]
+        uses += [(cf.id, c) for cf in self.conflicts for c in cf.claim_ids]
         errors = [
             f"{user} relies on {cid}, which is neither an observation nor a SUPPORTED agent claim"
             for user, cid in uses
@@ -462,6 +560,10 @@ class AuditTrace(Contract):
     def _policy_errors(self, nodes: dict[str, BaseModel]) -> list[str]:
         errors: list[str] = []
         rules = {r.id: r for r in self.policy_rules}
+        if len(rules) != len(self.policy_rules):
+            errors.append("the policy snapshot lists a rule id twice")
+        claims = {c.id: c for c in (*self.proposal.claims, *self.observations)}
+        verifications = {v.claim_id: v for v in self.verifications}
         per_rule: dict[str, int] = {}
         for pr in self.policy_results:
             per_rule[pr.rule_id] = per_rule.get(pr.rule_id, 0) + 1
@@ -479,14 +581,88 @@ class AuditTrace(Contract):
                 errors.append(
                     f"{pr.id}: effect {pr.effect} but rule {rule.id} prescribes {expected}"
                 )
-            fields = {n.field for c in pr.claim_ids if isinstance(n := nodes.get(c), Claim)}
-            if pr.claim_ids and rule.field not in fields:
-                errors.append(f"{pr.id}: none of its claims is about rule field {rule.field}")
+            rests_on = sorted(
+                {e for c in pr.claim_ids for e in claim_evidence(c, claims, verifications)}
+            )
+            if list(pr.evidence_ids) != rests_on:
+                errors.append(
+                    f"{pr.id}: evidence_ids must be the evidence its claims rest on, "
+                    f"sorted: {rests_on}"
+                )
+            if RuleKind(rule.kind) in FIELD_RULE_KINDS:
+                errors += self._field_rule_errors(pr, rule, claims)
+            else:  # the only kind that reads no field
+                assert isinstance(rule, ForbiddenRule)
+                errors += self._forbidden_errors(pr, rule)
         errors += [
             f"rule {rid} has {per_rule.get(rid, 0)} results; every snapshotted rule needs exactly 1"
             for rid in rules
             if per_rule.get(rid, 0) != 1
         ]
+        return errors
+
+    def _field_rule_errors(
+        self, pr: PolicyResult, rule: BasePolicyRule, claims: dict[str, Claim]
+    ) -> list[str]:
+        errors: list[str] = []
+        (field,) = rule.reads
+        errors += [
+            f"{pr.id}: uses {c} about {claims[c].field}, not rule field {field}"
+            for c in pr.claim_ids
+            if c in claims and claims[c].field != field
+        ]
+        if pr.subject_ids:
+            errors.append(f"{pr.id}: a {rule.kind} rule judges claims, not {list(pr.subject_ids)}")
+        if isinstance(rule, RequiredEvidenceRule):
+            if pr.status is PolicyStatus.NOT_EVALUABLE:
+                errors.append(f"{pr.id}: a required-evidence rule always passes or fails")
+            elif (pr.status is PolicyStatus.PASS) != bool(pr.claim_ids):
+                errors.append(
+                    f"{pr.id}: a required-evidence rule passes exactly when it cites claims"
+                )
+        elif pr.status is not PolicyStatus.NOT_EVALUABLE and not pr.claim_ids:
+            errors.append(f"{pr.id}: an evaluated rule must cite the claims it was evaluated on")
+        return errors
+
+    def _forbidden_errors(self, pr: PolicyResult, rule: ForbiddenRule) -> list[str]:
+        errors: list[str] = []
+        found = forbidden_findings(rule, self.proposal, self.sources)
+        expected_status = PolicyStatus.FAIL if found else PolicyStatus.PASS
+        if pr.status is not expected_status:
+            errors.append(f"{pr.id}: forbidden rule {rule.id} must be {expected_status}")
+        subjects = tuple(dict.fromkeys((self.proposal.id, *found)))
+        if pr.subject_ids != subjects:
+            errors.append(f"{pr.id}: must judge exactly {list(subjects)}")
+        if pr.claim_ids:
+            errors.append(f"{pr.id}: a forbidden rule judges actions, not claims")
+        return errors
+
+    def _missing_errors(self) -> list[str]:
+        errors: list[str] = []
+        items = self.missing_info
+        fields = [m.field for m in items]
+        errors += [
+            f"field {f} is listed as missing more than once"
+            for f in sorted({f for f in fields if fields.count(f) > 1})
+        ]
+        if [m.rank for m in items] != list(range(1, len(items) + 1)):
+            errors.append("missing info must be listed by rank 1..n")
+        blocking = {
+            b.subject
+            for b in self.verdict.blockers
+            if b.code is not BlockerCode.LOW_CONFIDENCE and b.subject is not None
+        }
+        for m in items:
+            clear = sorted(blocking & clearable_by(m, self.policy_results, self.conflicts))
+            if list(m.would_clear) != clear:
+                errors.append(f"{m.id}: would clear {clear}, not {list(m.would_clear)}")
+            unblocks = bool(blocking) and blocking <= set(clear)
+            if m.unblocks != unblocks:
+                errors.append(f"{m.id}: unblocks must be {unblocks}")
+        rules = {r.id: r for r in self.policy_rules}
+        keys = [missing_info_order_key(m, rules) for m in items]
+        if keys != sorted(keys):
+            errors.append("missing info is not in ranking order (see missing_info_order_key)")
         return errors
 
     def _step_errors(self, nodes: dict[str, BaseModel]) -> list[str]:

@@ -60,6 +60,16 @@ def test_short_form_json_rules_expand():
     assert p.field("a.x").type is FieldType.NUMBER and p.field("a.q") is None
 
 
+def test_source_types_for_a_field_come_from_the_field_map():
+    loan = PACKS.for_task("loan_underwriting")
+    assert loan.source_types_for("applicant.monthly_debt") == (
+        "api.credit_bureau",
+        "db.loan_applications",
+    )
+    assert loan.source_types_for("applicant.monthly_income") == ("paystub",)  # a text rule
+    assert loan.source_types_for("applicant.dti") == ()  # derived, read from nowhere
+
+
 def test_version_is_a_content_hash():
     a = VerificationPack.from_mapping(MINIMAL)
     b = VerificationPack.from_mapping(mini(description="changed"))

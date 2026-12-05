@@ -23,12 +23,12 @@ from core.contracts import (
 from core.engine import StageContractError
 from core.engine.stages import (
     ClaimVerifier,
+    CompletenessChecker,
+    ConflictDetector,
+    PolicyEvaluator,
     ReferenceResolver,
-    StubCompletenessChecker,
     StubConfidence,
-    StubConflictDetector,
     StubDecider,
-    StubPolicyEvaluator,
     TraceAssembler,
 )
 from tests.engine.builders import T0, claim, context, evidence, proposal, rule
@@ -164,29 +164,46 @@ def test_verification_ids_are_deterministic():
 # ---------------------------------------------------------------------- conflicts, policy, missing
 
 
-def test_conflict_and_completeness_stubs_say_they_did_not_look():
-    ctx = context(proposal())
-    conflicts = StubConflictDetector().run(ctx)
-    missing = StubCompletenessChecker().run(ctx)
-    assert conflicts.updates == {"conflicts": ()}
-    assert missing.updates == {"missing_info": ()}
-    assert "not implemented" in conflicts.summary
-    assert "not implemented" in missing.summary
+def test_conflicts_without_competing_readings_finds_none_and_says_what_it_compared():
+    out = ConflictDetector().run(context(proposal()))
+    assert out.updates == {"conflicts": ()}
+    assert "0 field(s) with more than one reading" in out.summary
+    assert "no conflict" in out.summary
 
 
-def test_policy_stub_without_rules_records_nothing():
-    out = StubPolicyEvaluator().run(context(proposal()))
+def test_policy_without_rules_records_nothing_and_says_so():
+    out = PolicyEvaluator().run(context(proposal()))
     assert out.updates == {"policy_results": ()}
+    assert "has no rules" in out.summary
 
 
-def test_policy_stub_marks_every_rule_not_evaluable_with_its_on_missing_effect():
+def test_policy_on_an_unestablished_field_is_not_evaluable_with_its_on_missing_effect():
     rules = [rule("rule_a"), rule("rule_b", on_missing="flag")]
-    out = StubPolicyEvaluator().run(context(proposal(), rules=rules))
+    out = PolicyEvaluator().run(context(proposal(), rules=rules))
     results = out.updates["policy_results"]
     assert [r.rule_id for r in results] == ["rule_a", "rule_b"]
     assert all(r.status is PolicyStatus.NOT_EVALUABLE for r in results)
     assert [r.effect for r in results] == [RuleEffect.ESCALATE, RuleEffect.FLAG]
     assert out.inputs == ("rule_a", "rule_b")
+    assert "2 not_evaluable" in out.summary
+
+
+def test_completeness_lists_what_the_rules_could_not_find():
+    rules = [rule("rule_a")]
+    ctx = context(proposal(), rules=rules)
+    ctx = replace(ctx, **PolicyEvaluator().run(ctx).updates)
+    out = CompletenessChecker().run(ctx)
+    (item,) = out.updates["missing_info"]
+    assert (item.field, item.reason.value, item.required_by) == ("x.amount", "absent", ("rule_a",))
+    assert item.rank == 1 and item.unblocks
+    assert "1. x.amount (absent)" in out.summary
+    assert "alone would clear every finding blocker" in out.summary
+
+
+def test_completeness_with_nothing_missing_says_so():
+    out = CompletenessChecker().run(context(proposal()))
+    assert out.updates == {"missing_info": ()}
+    assert "nothing is missing" in out.summary
 
 
 # ---------------------------------------------------------------------- confidence

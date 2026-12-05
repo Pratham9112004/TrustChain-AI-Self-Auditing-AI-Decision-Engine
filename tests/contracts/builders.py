@@ -131,6 +131,7 @@ def minimal_trace_dict() -> dict[str, Any]:
         "policy_rules": [
             {
                 "id": "rule_max_x",
+                "kind": "threshold",
                 "version": "1.0.0",
                 "description": "x must not exceed 100.",
                 "field": "x.amount",
@@ -148,6 +149,7 @@ def minimal_trace_dict() -> dict[str, Any]:
                 "rule_version": "1.0.0",
                 "status": "pass",
                 "claim_ids": ["obs_x"],
+                "evidence_ids": ["ev_1"],
                 "observed_value": 10,
                 "effect": None,
             }

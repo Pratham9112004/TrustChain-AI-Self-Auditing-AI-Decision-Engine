@@ -15,6 +15,7 @@ from core.engine import (
     StageOutput,
     check_stages,
     component_versions,
+    default_pipeline,
 )
 from core.engine.stages import (
     ClaimVerifier,
@@ -24,6 +25,8 @@ from core.engine.stages import (
     TraceAssembler,
     default_stages,
 )
+from core.evidence.reliability import SourceRegistry
+from core.policy.pack import PolicyPack, PolicyRegistry
 from tests.engine.builders import (
     T0,
     claim,
@@ -98,7 +101,21 @@ def test_policy_rules_are_snapshotted_and_cited_rules_resolve():
     t = pipeline(rules=[rule()]).audit(p).trace
     assert [r.id for r in t.policy_rules] == ["rule_max_x"]
     assert t.unresolved_refs == ()
-    assert ("policy_escalate", t.policy_results[0].id) in {b.key for b in t.verdict.blockers}
+    # the claim x.amount = 10 is SUPPORTED by "amount: 10", so the rule (<= 100) passes on it
+    (pr,) = t.policy_results
+    assert (pr.status.value, pr.claim_ids, pr.evidence_ids) == ("pass", ("clm_a",), ("ev_1",))
+    assert t.missing_info == ()
+
+
+def test_a_rule_on_an_unestablished_field_escalates_and_leaves_a_missing_item():
+    p = proposal([claim("clm_a", "ev_1", field="x.other")])
+    t = pipeline(rules=[rule()]).audit(p).trace
+    (pr,) = t.policy_results
+    (mi,) = t.missing_info
+    assert pr.status.value == "not_evaluable"
+    assert (mi.field, mi.reason.value, mi.required_by) == ("x.amount", "absent", ("rule_max_x",))
+    keys = {b.key for b in t.verdict.blockers}
+    assert {("policy_escalate", pr.id), ("blocking_missing_info", mi.id)} <= keys
 
 
 # ---------------------------------------------------------------------- replay
@@ -234,3 +251,46 @@ def test_an_inconsistent_stage_fails_the_audit_instead_of_emitting_a_bad_trace()
 
 def test_stages_property_exposes_the_order():
     assert [s.step_kind for s in pipeline().stages] == [*STAGE_ORDER, None]
+
+
+# ---------------------------------------------------------------------- policy packs and priors
+
+
+def _registry(kind: str = "demo") -> PolicyRegistry:
+    pack = PolicyPack.from_mapping(
+        {
+            "pack": "t",
+            "task_kinds": [kind],
+            "rules": [rule("rule_t.max_x").model_dump(mode="json")],
+        }
+    )
+    return PolicyRegistry([pack])
+
+
+def test_a_policy_registry_and_fixed_rules_are_exclusive():
+    with pytest.raises(PipelineConfigError, match="either a policy registry or fixed"):
+        default_pipeline(standard_store(), policy_rules=(rule(),), policies=_registry())
+
+
+def test_the_policy_pack_is_chosen_by_task_kind():
+    registry = _registry()
+    p = default_pipeline(standard_store(), policies=registry, clock=fixed_clock)
+    t = p.audit(proposal([claim("clm_a", "ev_1")])).trace
+    assert t.component_versions.policy_pack == registry.for_task("demo").version
+    assert [r.id for r in t.policy_rules] == ["rule_t.max_x"]
+    assert p.component_versions.policy_pack == "none@0.0.0"  # until a task picks a pack
+
+
+def test_a_task_kind_without_a_policy_pack_has_no_rules():
+    p = default_pipeline(standard_store(), policies=_registry("other"), clock=fixed_clock)
+    t = p.audit(proposal([claim("clm_a", "ev_1")])).trace
+    assert t.component_versions.policy_pack == "none@0.0.0"
+    assert t.policy_rules == t.policy_results == ()
+
+
+def test_the_source_priors_are_always_versioned():
+    assert pipeline().component_versions.source_priors == SourceRegistry().version
+    priors = SourceRegistry.from_mapping({"priors": {"receipt": {"alpha": 8, "beta": 2}}})
+    p = default_pipeline(standard_store(), reliability=priors, clock=fixed_clock)
+    assert p.component_versions.source_priors == priors.version != SourceRegistry().version
+    assert p.audit(proposal()).trace.component_versions.source_priors == priors.version

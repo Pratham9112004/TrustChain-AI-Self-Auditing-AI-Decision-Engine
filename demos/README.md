@@ -14,9 +14,14 @@ traces.
   through the verifier (field map, claim-guided parse, derivation, LLM with a valid and a
   fake quote) and an omitted material fact; exits non-zero if any claim gets another
   status than planted.
+- `phase4_policy.py`: two loan applications against the loan policy pack: a conflicting
+  file (a resolved debt conflict that carries into the DTI, an unresolved employer
+  conflict, a human-approval rule, a forbidden hard pull) and a thin file with a ranked
+  missing-information report; exits non-zero if any finding differs from the planted one.
 
 ```bash
 uv run python -m demos.phase1_skeleton
 uv run python -m demos.phase2_evidence
 uv run python -m demos.phase3_verification
+uv run python -m demos.phase4_policy
 ```

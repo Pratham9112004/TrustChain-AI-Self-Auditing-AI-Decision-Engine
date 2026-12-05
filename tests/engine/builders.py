@@ -15,6 +15,7 @@ from core.contracts import (
     Rationale,
     Source,
     Task,
+    ThresholdRule,
     ToolCall,
     content_hash,
 )
@@ -88,7 +89,7 @@ def proposal(
 
 
 def rule(rid: str = "rule_max_x", on_missing: str = "escalate") -> PolicyRule:
-    return PolicyRule(
+    return ThresholdRule(
         id=rid,
         version="1.0.0",
         description="x must not exceed 100.",

@@ -39,6 +39,7 @@ from pydantic import BaseModel
 
 from core.contracts import (
     AuditTrace,
+    BasePolicyRule,
     Claim,
     ClaimVerification,
     Conflict,
@@ -48,7 +49,6 @@ from core.contracts import (
     MissingInfo,
     Outcome,
     PolicyResult,
-    PolicyRule,
     Prediction,
     Source,
     ToolCall,
@@ -96,8 +96,8 @@ def label_of(node: BaseModel) -> str:
             state = "resolved" if node.resolved else "UNRESOLVED"
             return _short(f"{node.kind.value} on {', '.join(node.fields)} ({state})")
         case MissingInfo():
-            return _short(f"{node.field} {node.reason.value} ({node.impact.value})")
-        case PolicyRule():
+            return _short(f"#{node.rank} {node.field} {node.reason.value} ({node.impact.value})")
+        case BasePolicyRule():
             return _short(node.description)
         case PolicyResult():
             effect = f" -> {node.effect.value}" if node.effect else ""
@@ -171,8 +171,11 @@ def _decisive_evidence(v: ClaimVerification, claims: dict[str, Claim]) -> list[s
 
 
 def _disagree(conflict: Conflict, a: Claim, b: Claim) -> bool:
-    # A value mismatch is about one field: claims with the same value agree with each
-    # other. Across fields, every claim in the conflict is inconsistent with the others.
+    # A weighed value mismatch says which claims agree: those on the same side. Without
+    # sides, claims with the same value agree. Across fields, every claim in the
+    # conflict is inconsistent with the others.
+    if conflict.sides:
+        return conflict.side_of(a.id) is not conflict.side_of(b.id)
     if conflict.kind is ConflictKind.VALUE_MISMATCH:
         return a.value != b.value
     return True

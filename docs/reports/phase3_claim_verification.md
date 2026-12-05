@@ -5,7 +5,7 @@ in `evals/claim_verification/cases/`. Do not edit by hand: a test regenerates th
 file and fails if it differs.
 
 - Claims: 65 (40 supported, 15 contradicted, 10 unsupported), domains: expense 34, loan 31; gold omissions: 4.
-- Verifier: `layered_verifier@1.0.0`; packs: `expense@1ed35cabd15b`, `loan@367b4331adf4`; LLM prompt: `entailment_v1`.
+- Verifier: `layered_verifier@1.0.0`; packs: `expense@1ed35cabd15b`, `loan@f0b9afcd03a4`; LLM prompt: `entailment_v1`.
 - A claim counts as correct only if its status equals the gold status; the reason
   code is reported but not scored.
 

@@ -1,13 +1,16 @@
 # TrustChain AI: Architecture
 
-> Status: **Phase 3: claim verification.** The contracts, the staged auditor pipeline,
+> Status: **Phase 4: policy engine, conflicts, missing information.** The contracts, the staged auditor pipeline,
 > the `@audited` SDK decorator and `POST /audit` run end to end (Phase 1). Phase 2 added
 > evidence adapters with re-readable provenance, a SQLite evidence store that keeps raw
 > content, Beta reliability priors per source type, and the evidence graph. Phase 3 makes
 > claim verification real: the auditor reads its own observations through domain
 > verification packs, checks every claim in three layers (deterministic matching, an LLM
 > for free text with validated quotes, omitted material facts) and records the method
-> used. Conflicts, policy, completeness, confidence and decide are still stubs, so every
+> used. Phase 4 adds policy packs with five generic rule kinds (PASS / FAIL /
+> NOT_EVALUABLE with evidence), conflicts weighed by source reliability (resolved only on
+> a clear margin), and missing information ranked by the blockers each item would clear
+> ([decision log](PHASE4_DECISIONS.md)). Confidence and decide are still stubs, so every
 > verdict is currently `ESCALATE_TO_HUMAN`. The simulator and UI are the *planned*
 > design. Section 11 shows what exists today.
 
@@ -273,9 +276,9 @@ classDiagram
 | `Claim` | `field = value`. `clm_` = agent assertion, `obs_` = auditor observation. Observed (cites evidence) or derived (from same-author claims, by a named derivation). |
 | `ClaimVerification` | The auditor's check of one agent claim against the evidence *that claim cites*: `supported`, `contradicted` or `unsupported` (with a coded reason), the `layer` (deterministic / llm) and `method` that decided it, and what it rests on: the auditor's observations or exact quoted spans (ADR-019, ADR-021). |
 | `Omission` | A material fact in the case file (per the verification pack) that no agent claim mentions; based on the auditor's observations; blocks approval (ADR-023). |
-| `Conflict` | Claims (from either party) that cannot all be true; resolved or not. |
-| `MissingInfo` | A field the auditor needed but could not establish (`absent` or only `unverified`). |
-| `PolicyRule`, `PolicyResult` | Declarative rule (field, operator, operand, severity, effects) and its evaluation. |
+| `Conflict` | Usable claims of one field that disagree, split into weighed *sides* (claims, value, sources, weight, softmax share); resolved only if the top share wins by the pack's `min_margin` (ADR-026). |
+| `MissingInfo` | A field a policy rule needs but the auditor could not establish (`absent`, `unverified`, `disputed`, `uncorroborated`), ranked by the blockers supplying it would clear (`rank`, `would_clear`, `unblocks`, ADR-027). |
+| `PolicyRule`, `PolicyResult` | One of five rule kinds (`threshold`, `required_evidence`, `source_requirement`, `human_approval`, `forbidden`; ADR-025) and its evaluation: PASS / FAIL / NOT_EVALUABLE, the claims and evidence it rests on, the subjects it judged, an explanation. |
 | `Prediction` | Optional auditor forecast of the outcome (what `Outcome` is compared with). |
 | `ConfidenceBreakdown` | The auditor's probability that the *proposed* decision is correct, with recorded components. |
 | `Verdict` | The ruling: decision, blockers, confidence, rationale. |
@@ -322,6 +325,8 @@ ID references inside the nodes, and `AuditTrace.references()` is the single defi
 | `evaluates`, `uses` | policy result → rule / claim; prediction → claim |
 | `involves`, `resolved_to` | conflict → claim |
 | `required_by` | missing info → rule |
+| `rests_on`, `judged` | policy result → evidence / proposal, tool call or source a forbidden rule judged |
+| `would_clear` | missing info → the blocking findings supplying it would clear |
 | `step_input`, `step_output` | step → any node |
 | `judges`, `blocked_by`, `cites`, `weighed` | verdict → proposal / blocker node / cited node / confidence input |
 
@@ -429,8 +434,10 @@ The auditor **gates** the agent's decision; it does not redo the task (ADR-007).
 |---|---|
 | `policy_deny` / `policy_escalate` | a policy result whose effect is `deny` / `escalate` |
 | `unresolved_conflict` | a conflict with no resolution |
+| `claim_outweighed` | a resolved conflict in which an agent claim is on a losing side |
 | `blocking_missing_info` | missing info with impact `blocking` |
 | `claim_contradicted` | an agent claim its own citations contradict |
+| `material_omission` | a material fact no agent claim mentions |
 | `unresolved_reference` | each ID in `unresolved_refs` |
 | `low_confidence` | `confidence.overall < escalation_threshold` |
 
@@ -465,6 +472,9 @@ cross-references, so full validation needs the Python models:
 | One omission per material field, never one the agent claimed, based on observations of that field | ❌ | ✅ |
 | Policy, prediction and conflict resolution use only observations or SUPPORTED agent claims | ❌ | ✅ |
 | One result per snapshotted rule; result effect matches the rule | ❌ | ✅ |
+| Policy result evidence = the evidence its claims rest on; field rules cite only claims about their field; forbidden-rule status and subjects recomputed | ❌ | ✅ |
+| Conflict sides partition its claims; shares = softmax of weights, sorted; resolved ⇔ margin > 0 and ≥ `min_margin`; chosen claim on the top side | ❌ | ✅ |
+| One missing item per field; ranks 1..n; `would_clear`, `unblocks` and the order recomputed from the verdict's blockers | ❌ | ✅ |
 | Derivations acyclic | ❌ | ✅ |
 | Every finding produced by exactly one step; steps ordered; one final DECIDE step outputs the verdict | ❌ | ✅ |
 | Verdict blockers = recomputed blockers; gate rules (§7); rationale citations exist | ❌ | ✅ |
@@ -496,7 +506,8 @@ cross-references, so full validation needs the Python models:
 - `proposal_hash` covers the proposal exactly as submitted. `input_fingerprint` covers
   the proposal hash plus every resolved source's ID and content hash.
 - `component_versions` names everything on the auditor side whose change could change the
-  verdict: auditor, policy pack, verifier, confidence method, extractor, risk model, LLM.
+  verdict: auditor, policy pack, verifier, verification pack, source priors, confidence
+  method, extractor, risk model, LLM.
 - `run` (run ID, start/finish time) is the only part allowed to differ between replays;
   `AuditTrace.replay_view()` excludes it (ADR-010).
 
@@ -507,30 +518,33 @@ core/contracts/      ✅ Phase 0: Pydantic contracts, ID scheme, hashing, schema
                         Phase 1: AuditedDecision, shared compute_blockers(), external_refs()
                         Phase 2: Provenance.span (CharSpan / JsonPointerSpan), BetaPrior
 core/engine/         ✅ Phase 1: staged pipeline, AuditContext, case-scoped evidence store
-core/engine/stages/  ⏳ real: resolve (+ case-file sweep), observe, verify, omissions;
-                        stubs: conflicts, policy, completeness, confidence, decide;
+core/engine/stages/  ⏳ real: resolve (+ case-file sweep), observe, verify, omissions,
+                        conflicts, policy, missing info; stubs: confidence, decide;
                         predict is not in the pipeline yet
 core/verification/   ✅ Phase 3: packs, matchers, observations + derivations, layered
                         verifier, omissions, LLM layer (provider, cache, MockLLM,
                         citation validator, entailment), lexical baseline
+core/conflicts/      ✅ Phase 4: sides, reliability weighting, margin-based resolution
+core/policy/         ✅ Phase 4: policy packs + registry, rule evaluation per world,
+                        missing information and its ranking
 core/evidence/       ✅ Phase 2: adapter protocol, span checks, SQLite store, SourceRegistry
 core/graph/          ✅ Phase 2: build_graph, lineage, for/against, render, GraphRepository
 core/storage/        ✅ Phase 2: one SQLite database (SQLAlchemy Core tables)
-plugins/policy_packs ⏳ declarative rule sets per task kind
+plugins/policy_packs ✅ Phase 4: expense.yaml, loan.yaml (all five rule kinds)
 plugins/adapters     ✅ Phase 2: text document, tool output, DB row, API response
-plugins/source_priors ✅ Phase 2: Beta priors per source type (demo: expense.yaml)
+plugins/source_priors ✅ Phase 2: Beta priors per source type (expense.yaml; Phase 4: loan.yaml)
 plugins/verification_packs ✅ Phase 3: expense.yaml, loan.yaml (field maps, tolerances, materiality)
 plugins/llm          ✅ Phase 3: AnthropicProvider (optional [llm] extra)
 sdk/                 ✅ Phase 1: @audited, InProcessAuditor, HttpAuditor (imports only core.contracts)
 api/                 ✅ Phase 1: FastAPI app, POST /audit, GET /health (not wired to GraphRepository yet)
 demos/               ✅ Phase 1: mock agent + skeleton demo; Phase 2: evidence-layer demo;
-                        Phase 3: claim-verification demo
+                        Phase 3: claim-verification demo; Phase 4: policy demo
 evals/               ✅ Phase 3: labelled claim-verification set, runner, generated report
 simulator/           ⏳ synthetic world with hidden ground truth
 frontend/            ⏳ trace and evidence-graph viewer
-docs/                ✅ this file, DECISIONS.md, schemas/, examples/
-tests/               ✅ contracts, engine, evidence, verification, evals, graph, plugins,
-                        storage, sdk, api, acceptance, layout and dependency rules
+docs/                ✅ this file, DECISIONS.md, PHASE4_DECISIONS.md, schemas/, examples/
+tests/               ✅ contracts, engine, evidence, verification, conflicts, policy, evals,
+                        graph, plugins, storage, sdk, api, demos, layout and dependency rules
 ```
 
 ### The pipeline (ADR-013)
@@ -539,8 +553,8 @@ tests/               ✅ contracts, engine, evidence, verification, evals, graph
 flowchart LR
     P["DecisionProposal"] --> R["resolve references<br/>+ sweep case file"]
     R --> O["observe<br/>(field map + derivations)"] --> V["verify claims<br/>(3 layers)"]
-    V --> OM["omissions"] --> C["conflicts<br/>(stub)"] --> PO["policy<br/>(stub)"]
-    PO --> M["missing info<br/>(stub)"] --> CO["confidence<br/>(stub: 0.0)"] --> D["decide<br/>(stub rule)"]
+    V --> OM["omissions"] --> C["conflicts<br/>(reliability vote)"] --> PO["policy<br/>(per world)"]
+    PO --> M["missing info<br/>(ranked)"] --> CO["confidence<br/>(stub: 0.0)"] --> D["decide<br/>(stub rule)"]
     D --> T["trace assembler<br/>(validates)"] --> AD["AuditedDecision"]
 ```
 
@@ -553,5 +567,5 @@ Dependency direction (enforced by `tests/test_architecture.py`):
 `core → nothing internal`; `plugins → core`; `sdk → core.contracts`;
 `api → core, plugins`; `evals → core, plugins`; `simulator → core.contracts`. None of
 `core`, `plugins`, `sdk`, `api`, `evals` may import `simulator`. Inside `core`,
-`core.verification` holds the verification logic and never imports `core.engine`; the
-stages that run it live in `core/engine/stages/`.
+`core.verification`, `core.conflicts` and `core.policy` hold the logic and never import
+`core.engine`; the stages that run them live in `core/engine/stages/`.
