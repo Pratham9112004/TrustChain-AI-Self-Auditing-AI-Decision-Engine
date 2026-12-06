@@ -21,7 +21,9 @@ only by ID (ADR-004). On construction the trace checks that:
 8. every auditor finding is produced by exactly one audit step, the steps form an
    ordered DAG, and a single final DECIDE step outputs the verdict;
 9. the verdict's blockers equal the blockers recomputed from the graph, so the
-   verdict's safety rules (see ``verdict.py``) apply to the real findings.
+   verdict's safety rules (see ``verdict.py``) apply to the real findings;
+10. the confidence breakdown is the one its method computes from the trace itself:
+    every component, weight and ref, and the overall value (ADR-029).
 """
 
 from __future__ import annotations
@@ -34,6 +36,8 @@ from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from core.contracts.assessment import Prediction
 from core.contracts.common import SCHEMA_VERSION, ContentHash, Contract, NonEmptyText, Version
+from core.contracts.confidence import METHOD as CONFIDENCE_METHOD
+from core.contracts.confidence import TOLERANCE, SelfConsistency, score_confidence
 from core.contracts.evidence import Claim, Evidence, Source, derivation_cycles
 from core.contracts.findings import (
     ClaimVerification,
@@ -55,6 +59,7 @@ from core.contracts.ids import (
     TraceId,
     kind_of,
 )
+from core.contracts.lineage import claim_evidence
 from core.contracts.policy import (
     EFFECT_WEIGHT,
     FIELD_RULE_KINDS,
@@ -163,47 +168,22 @@ class Edge(NamedTuple):
     relation: EdgeRelation
 
 
-def compute_input_fingerprint(proposal_hash: str, sources: tuple[Source, ...]) -> str:
-    """Hash identifying *what the auditor was given*. Same inputs -> same fingerprint."""
-    payload = {
+def compute_input_fingerprint(
+    proposal_hash: str, sources: tuple[Source, ...], samples: Iterable[str] = ()
+) -> str:
+    """Hash identifying *what the auditor was given*. Same inputs -> same fingerprint.
+
+    ``samples`` are the content hashes of self-consistency re-runs, if any; with none
+    the fingerprint is the same as before they existed.
+    """
+    payload: dict[str, object] = {
         "proposal": proposal_hash,
         "sources": sorted([s.id, s.content_hash] for s in sources),
     }
+    samples = sorted(samples)
+    if samples:
+        payload["samples"] = samples
     return content_hash(canonical_json(payload))
-
-
-def claim_evidence(
-    claim_id: str,
-    claims: Mapping[str, Claim],
-    verifications: Mapping[str, ClaimVerification],
-) -> tuple[str, ...]:
-    """The evidence a usable claim rests on, sorted.
-
-    An observation rests on the evidence it was read from, or for a derived one on that
-    of its inputs. An agent claim rests on what its verification decided on: the
-    evidence its quotes come from and that of the observations it was compared with.
-    """
-    out: set[str] = set()
-    seen: set[str] = set()
-
-    def visit(cid: str) -> None:
-        if cid in seen:
-            return
-        seen.add(cid)
-        claim = claims.get(cid)
-        if claim is None:
-            return
-        out.update(claim.evidence_ids if claim.author is IdPrefix.OBSERVATION else ())
-        for parent in claim.derived_from:
-            visit(parent)
-        v = verifications.get(cid)
-        if claim.author is IdPrefix.AGENT_CLAIM and v is not None:
-            out.update(q.evidence_id for q in v.citations)
-            for o in v.observation_ids:
-                visit(o)
-
-    visit(claim_id)
-    return tuple(sorted(out))
 
 
 def forbidden_findings(
@@ -285,6 +265,9 @@ class AuditTrace(Contract):
     conflicts: tuple[Conflict, ...] = ()
     missing_info: tuple[MissingInfo, ...] = ()
     prediction: Prediction | None = None
+    self_consistency: SelfConsistency | None = Field(
+        default=None, description="Re-runs of the agent submitted with the proposal, if any."
+    )
     steps: tuple[AuditStep, ...] = Field(min_length=1)
     verdict: Verdict
 
@@ -422,7 +405,8 @@ class AuditTrace(Contract):
         expected_hash = self.proposal.content_hash()
         if self.proposal_hash != expected_hash:
             errors.append(f"proposal_hash mismatch (expected {expected_hash})")
-        expected_fp = compute_input_fingerprint(self.proposal_hash, self.sources)
+        samples = self.self_consistency.hashes if self.self_consistency else ()
+        expected_fp = compute_input_fingerprint(self.proposal_hash, self.sources, samples)
         if self.input_fingerprint != expected_fp:
             errors.append(f"input_fingerprint mismatch (expected {expected_fp})")
         errors += [
@@ -448,6 +432,7 @@ class AuditTrace(Contract):
         errors += self._missing_errors()
         errors += self._step_errors(nodes)
         errors += self._verdict_errors()
+        errors += self._confidence_errors()
         return errors
 
     def _reference_errors(self, nodes: dict[str, BaseModel]) -> list[str]:
@@ -709,4 +694,52 @@ class AuditTrace(Contract):
         errors += [
             f"verdict lists unfounded blocker {k}" for k in sorted(actual - expected, key=str)
         ]
+        return errors
+
+    def _confidence_errors(self) -> list[str]:
+        conf = self.verdict.confidence
+        if conf.method != CONFIDENCE_METHOD:
+            return [
+                f"confidence method {conf.method!r} is unknown; only {CONFIDENCE_METHOD} "
+                "can be recomputed from a trace"
+            ]
+        errors: list[str] = []
+        if conf.is_probability:
+            errors.append(f"{CONFIDENCE_METHOD} is uncalibrated; it cannot claim calibration")
+        types = {s.source_type for s in self.sources}
+        if set(conf.source_reliability) != types:
+            return [
+                *errors,
+                "confidence.source_reliability must give exactly the case's source types "
+                f"{sorted(types)}, got {sorted(conf.source_reliability)}",
+            ]
+        expected = score_confidence(
+            proposal=self.proposal,
+            observations=self.observations,
+            verifications=self.verifications,
+            evidence=self.evidence,
+            sources=self.sources,
+            conflicts=self.conflicts,
+            policy_rules=self.policy_rules,
+            policy_results=self.policy_results,
+            missing_info=self.missing_info,
+            self_consistency=self.self_consistency,
+            reliability=conf.source_reliability,
+            weights={c.name: c.weight for c in conf.components},
+            escalation_threshold=conf.escalation_threshold,
+        )
+        got = {c.name: c for c in conf.components}
+        want = {c.name: c for c in expected.components}
+        if list(got) != list(want):
+            errors.append(f"confidence components must be {list(want)}, got {list(got)}")
+        for name in want.keys() & got.keys():
+            g, w = got[name], want[name]
+            if abs(g.value - w.value) > TOLERANCE:
+                errors.append(f"confidence component {name}: value {g.value}, recomputed {w.value}")
+            if g.refs != w.refs:
+                errors.append(
+                    f"confidence component {name}: refs {list(g.refs)}, recomputed {list(w.refs)}"
+                )
+        if abs(conf.overall - expected.overall) > TOLERANCE:
+            errors.append(f"confidence overall {conf.overall}, recomputed {expected.overall}")
         return errors

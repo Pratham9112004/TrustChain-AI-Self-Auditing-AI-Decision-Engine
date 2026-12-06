@@ -11,16 +11,14 @@ import json
 import random
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar
 
 import jsonschema
 import pytest
 
 from core.contracts import (
     AuditedDecision,
+    BlockerCode,
     Claim,
-    ConfidenceBreakdown,
-    ConfidenceComponent,
     Decision,
     DecisionProposal,
     MissingReason,
@@ -34,8 +32,8 @@ from core.contracts import (
     UnsupportedReason,
     VerificationStatus,
 )
-from core.engine import AuditPipeline, InMemoryEvidenceStore, StageOutput
-from core.engine.stages import StubConfidence, default_stages
+from core.engine import AuditPipeline, InMemoryEvidenceStore
+from core.engine.stages import default_stages
 from tests.engine.builders import T0, evidence, fixed_clock, source
 
 SEEDS = range(300)
@@ -242,34 +240,10 @@ def oracle_policy_blockers(w: World) -> int:
     )
 
 
-class Confident:
-    """Test-only confidence stage, so the generated cases reach APPROVE and DENY too."""
-
-    name: ClassVar[str] = "test_confident"
-    version: ClassVar[str] = "1"
-    step_kind: ClassVar[StepKind | None] = StepKind.ASSESS_CONFIDENCE
-    writes: ClassVar[frozenset[str]] = frozenset({"confidence"})
-
-    def run(self, ctx):
-        return StageOutput(
-            summary="test",
-            updates={
-                "confidence": ConfidenceBreakdown(
-                    overall=0.9,
-                    method="test",
-                    components=(
-                        ConfidenceComponent(name="t", value=0.9, weight=1, explanation="t"),
-                    ),
-                    escalation_threshold=0.5,
-                )
-            },
-        )
-
-
 def run(w: World, confident: bool = False) -> AuditedDecision:
-    stages = default_stages()
-    if confident:
-        stages = [Confident() if isinstance(s, StubConfidence) else s for s in stages]
+    # A zero threshold never raises LOW_CONFIDENCE, so the generated cases reach APPROVE and
+    # DENY too; the real scorer still runs and the trace still recomputes it.
+    stages = default_stages(escalation_threshold=0.0 if confident else 0.5)
     return AuditPipeline(stages, w.store, policy_rules=w.rules, clock=fixed_clock).audit(w.proposal)
 
 
@@ -315,8 +289,19 @@ def test_skeleton_invariants_hold_for_generated_cases(seed):
     assert {m.field: m.reason for m in t.missing_info} == oracle_missing(w)
     assert [m.rank for m in t.missing_info] == list(range(1, len(t.missing_info) + 1))
 
-    # the stub confidence is 0.0, so the skeleton can never approve
-    assert result.decision is Decision.ESCALATE_TO_HUMAN
+    # confidence: claim support matches the oracle's own count (no LLM layer here), the
+    # score is labelled uncalibrated, and LOW_CONFIDENCE blocks exactly below threshold
+    conf = result.verdict.confidence
+    support = next(c for c in conf.components if c.name == "claim_support")
+    supported = sum(oracle_verification(w, c)[0] is VerificationStatus.SUPPORTED for c in p.claims)
+    assert support.value == pytest.approx(supported / len(p.claims) if p.claims else 0.0, abs=1e-6)
+    assert not conf.is_probability
+    low = any(b.code is BlockerCode.LOW_CONFIDENCE for b in result.verdict.blockers)
+    assert low is conf.below_threshold
+    if result.verdict.blockers:
+        assert result.decision is Decision.ESCALATE_TO_HUMAN
+    else:
+        assert result.decision is p.proposed_decision
 
     # replay: a second audit is identical apart from run metadata
     assert run(w).trace.replay_view() == t.replay_view()
@@ -324,7 +309,7 @@ def test_skeleton_invariants_hold_for_generated_cases(seed):
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_decision_rule_with_real_confidence(seed):
-    """With confidence above the threshold, the only blockers are findings."""
+    """With a zero threshold, the only blockers are findings."""
     w = make_world(seed)
     result = run(w, confident=True)
     contradicted = sum(

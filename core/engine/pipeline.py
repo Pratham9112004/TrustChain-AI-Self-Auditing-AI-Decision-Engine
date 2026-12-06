@@ -31,6 +31,7 @@ from core.contracts import (
     DecisionProposal,
     IdPrefix,
     PolicyRule,
+    SelfConsistency,
     StepKind,
     canonical_json,
     make_id,
@@ -155,8 +156,17 @@ class AuditPipeline:
     def stages(self) -> tuple[Stage, ...]:
         return self._stages
 
-    def audit(self, proposal: DecisionProposal) -> AuditedDecision:
-        """Audit one proposal. Same proposal + store + versions => same replay view."""
+    def audit(
+        self, proposal: DecisionProposal, samples: Sequence[DecisionProposal] = ()
+    ) -> AuditedDecision:
+        """Audit one proposal. Same proposal + samples + store + versions => same replay view.
+
+        ``samples`` are optional re-runs of the same agent on the same task (sampled at
+        temperature > 0); they feed the confidence ``agreement`` component and are part
+        of the input fingerprint. A sample from another agent or task raises
+        ``SampleMismatchError``.
+        """
+        consistency = SelfConsistency.from_proposals(proposal, samples) if samples else None
         proposal_hash = proposal.content_hash()
         pack = self._packs.for_task(proposal.task.kind)
         policy = self._policies.for_task(proposal.task.kind) if self._policies else None
@@ -174,6 +184,7 @@ class AuditPipeline:
             pack=pack,
             policy=policy,
             reliability=self._reliability,
+            self_consistency=consistency,
             run_id=f"run_{uuid.uuid4().hex}",
             started_at=self._clock(),
             clock=self._clock,

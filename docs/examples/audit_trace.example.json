@@ -7,7 +7,7 @@
     "auditor": "0.1.0",
     "policy_pack": "loan_basic@1.0.0",
     "verifier": "numeric_tolerance@1.0.0",
-    "confidence": "weighted_mean_v1",
+    "confidence": "evidence_confidence@1.0.0",
     "extractor": "structured@0.4.0",
     "risk_model": "risk_baseline@0.0.0-example",
     "llm": null,
@@ -475,37 +475,52 @@
       {"code": "low_confidence", "subject": null}
     ],
     "confidence": {
-      "overall": 0.53,
-      "method": "weighted_mean_v1",
+      "overall": 0.321502,
+      "method": "evidence_product_v1",
       "components": [
         {
-          "name": "citation_support",
-          "value": 0.67,
+          "name": "claim_support",
+          "value": 0.666667,
           "weight": 1.0,
-          "explanation": "2 of 3 agent claims are supported by the evidence they cite; one cites evidence that does not exist.",
-          "refs": ["cv_income", "cv_monthly_debt", "cv_employment"]
+          "explanation": "2 of 3 agent claim(s) supported by deterministic checks, 0 by the LLM layer only (credit 0.5 each), 0 contradicted, 1 unsupported.",
+          "refs": ["cv_employment"]
         },
         {
-          "name": "source_agreement",
-          "value": 0.25,
+          "name": "source_reliability",
+          "value": 0.85,
+          "weight": 0.5,
+          "explanation": "2 supported agent claim(s) rest on 2 source(s) (credit_report 0.90, paystub 0.80); a claim with several independent bases is wrong only if all are. Reliabilities are hand-set prior means, not learned values.",
+          "refs": ["src_bureau_2026_11", "src_paystub_2026_10"]
+        },
+        {
+          "name": "conflict",
+          "value": 0.784615,
           "weight": 1.0,
-          "explanation": "Paystub and bank deposits disagree on income by 41%.",
+          "explanation": "1 conflict(s): applicant.annual_income (unresolved, doubt 0.31, severity 0.7).",
           "refs": ["cf_income"]
         },
         {
           "name": "completeness",
-          "value": 0.67,
+          "value": 0.666667,
           "weight": 1.0,
-          "explanation": "2 of 3 policy fields were established.",
+          "explanation": "1 of 3 needed field(s) not established (1 blocking, 0 degrading).",
           "refs": ["mi_employment_status"]
+        },
+        {
+          "name": "policy_flags",
+          "value": 1.0,
+          "weight": 0.5,
+          "explanation": "0 of 3 rule(s) failed with a FLAG effect.",
+          "refs": []
         }
       ],
       "escalation_threshold": 0.7,
-      "source_reliability": {"paystub": 0.8, "bank_statement": 0.95, "credit_report": 0.9},
-      "agent_reliability": 0.85
+      "source_reliability": {"bank_statement": 0.95, "credit_report": 0.9, "paystub": 0.8},
+      "agent_reliability": 0.85,
+      "calibration": "uncalibrated"
     },
     "rationale": {
-      "text": "Escalated to a human reviewer. Paystub income [obs_salary] is 41% higher than the income implied by payroll deposits [obs_income_from_bank], and this conflict [cf_income] is unresolved. Employment status could not be established [mi_employment_status]: the agent's only citation for it does not exist [cv_employment]. Confidence 0.53 is below the 0.70 threshold.",
+      "text": "Escalated to a human reviewer. Paystub income [obs_salary] is 41% higher than the income implied by payroll deposits [obs_income_from_bank], and this conflict [cf_income] is unresolved. Employment status could not be established [mi_employment_status]: the agent's only citation for it does not exist [cv_employment]. Confidence 0.32 (uncalibrated) is below the 0.70 threshold.",
       "cited_ids": ["obs_salary", "obs_income_from_bank", "cf_income", "mi_employment_status", "cv_employment"],
       "generator": "template",
       "generator_version": "1.0.0"

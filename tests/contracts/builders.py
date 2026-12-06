@@ -1,7 +1,8 @@
 """Test builders: the hand-written examples and a minimal valid APPROVE trace.
 
-Tests mutate plain dicts, then ``seal()`` recomputes the hashes that bind a trace to its
-inputs, so each test exercises exactly one broken invariant.
+Tests mutate plain dicts, then ``seal()`` recomputes what is derived from the rest of the
+trace (the hashes that bind it to its inputs, and the confidence breakdown), so each test
+exercises exactly one broken invariant.
 """
 
 from __future__ import annotations
@@ -11,15 +12,28 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from core.contracts import (
     AuditTrace,
+    Claim,
+    ClaimVerification,
+    Conflict,
     DecisionProposal,
+    Evidence,
+    MissingInfo,
+    PolicyResult,
+    PolicyRule,
+    SelfConsistency,
     Source,
     compute_input_fingerprint,
     content_hash,
+    score_confidence,
 )
+from core.contracts.confidence import METHOD
+
+#: Reliability given to a source type the trace's breakdown does not list yet.
+DEFAULT_RELIABILITY = 0.5
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "docs" / "examples"
@@ -32,22 +46,65 @@ def load_example(name: str) -> dict[str, Any]:
     return json.loads((EXAMPLES / f"{name}.example.json").read_text(encoding="utf-8"))
 
 
-def seal(trace: dict[str, Any]) -> dict[str, Any]:
-    """Recompute proposal_hash and input_fingerprint after a mutation."""
-    proposal = DecisionProposal.model_validate(trace["proposal"])
-    trace["proposal_hash"] = proposal.content_hash()
-    sources = tuple(Source.model_validate(s) for s in trace["sources"])
-    trace["input_fingerprint"] = compute_input_fingerprint(trace["proposal_hash"], sources)
+def _many(model: Any, items: Any) -> tuple[Any, ...]:
+    return tuple(model.model_validate(x) for x in items or ())
+
+
+def rescore(trace: dict[str, Any]) -> dict[str, Any]:
+    """Replace the verdict's confidence with what ``score_confidence`` makes of the trace,
+    keeping its threshold, weights and source reliabilities (new source types get
+    ``DEFAULT_RELIABILITY``). The blockers are left alone, so a test that changes the
+    findings still has to say whether LOW_CONFIDENCE applies."""
+    conf = trace["verdict"]["confidence"]
+    sources = _many(Source, trace.get("sources"))
+    known = conf.get("source_reliability", {})
+    reliability = {s.source_type: known.get(s.source_type, DEFAULT_RELIABILITY) for s in sources}
+    known_method = conf["method"] == METHOD
+    weights = {c["name"]: c["weight"] for c in conf["components"]} if known_method else {}
+    consistency = trace.get("self_consistency")
+    breakdown = score_confidence(
+        proposal=DecisionProposal.model_validate(trace["proposal"]),
+        observations=_many(Claim, trace.get("observations")),
+        verifications=_many(ClaimVerification, trace.get("verifications")),
+        evidence=_many(Evidence, trace.get("evidence")),
+        sources=sources,
+        conflicts=_many(Conflict, trace.get("conflicts")),
+        policy_rules=tuple(
+            TypeAdapter(PolicyRule).validate_python(r) for r in trace.get("policy_rules", ())
+        ),
+        policy_results=_many(PolicyResult, trace.get("policy_results")),
+        missing_info=_many(MissingInfo, trace.get("missing_info")),
+        self_consistency=SelfConsistency.model_validate(consistency) if consistency else None,
+        reliability=reliability,
+        weights=weights,
+        escalation_threshold=conf["escalation_threshold"],
+    )
+    keep = {k: conf[k] for k in ("agent_reliability",) if k in conf}
+    trace["verdict"]["confidence"] = {**breakdown.model_dump(mode="json"), **keep}
     return trace
 
 
-def build(trace: dict[str, Any]) -> AuditTrace:
-    return AuditTrace.model_validate(seal(trace))
+def seal(trace: dict[str, Any], *, rescore_confidence: bool = True) -> dict[str, Any]:
+    """Recompute proposal_hash, input_fingerprint and (unless told not to) the confidence
+    breakdown after a mutation."""
+    proposal = DecisionProposal.model_validate(trace["proposal"])
+    trace["proposal_hash"] = proposal.content_hash()
+    sources = tuple(Source.model_validate(s) for s in trace["sources"])
+    consistency = trace.get("self_consistency")
+    samples = [s["proposal_hash"] for s in consistency["samples"]] if consistency else ()
+    trace["input_fingerprint"] = compute_input_fingerprint(trace["proposal_hash"], sources, samples)
+    if rescore_confidence:
+        rescore(trace)
+    return trace
 
 
-def expect_invalid(trace: dict[str, Any], match: str) -> None:
+def build(trace: dict[str, Any], *, rescore_confidence: bool = True) -> AuditTrace:
+    return AuditTrace.model_validate(seal(trace, rescore_confidence=rescore_confidence))
+
+
+def expect_invalid(trace: dict[str, Any], match: str, *, rescore_confidence: bool = True) -> None:
     with pytest.raises(ValidationError, match=match):
-        build(trace)
+        build(trace, rescore_confidence=rescore_confidence)
 
 
 def evidence(eid: str, content: str, source_id: str = "src_1") -> dict[str, Any]:
@@ -88,7 +145,7 @@ def minimal_trace_dict() -> dict[str, Any]:
             "auditor": "0.1.0",
             "policy_pack": "test@1.0.0",
             "verifier": "exact@1.0.0",
-            "confidence": "weighted_mean_v1",
+            "confidence": "evidence_confidence@1.0.0",
         },
         "run": {"run_id": "run_min", "started_at": T0, "finished_at": T0},
         "proposal": {
@@ -167,19 +224,51 @@ def minimal_trace_dict() -> dict[str, Any]:
             "proposed_decision": "approve",
             "decision": "approve",
             "blockers": [],
+            # Exactly what score_confidence makes of this trace. The threshold is 0, so
+            # tests that add findings decide LOW_CONFIDENCE themselves.
             "confidence": {
-                "overall": 0.9,
-                "method": "weighted_mean_v1",
+                "overall": 0.948683,
+                "method": "evidence_product_v1",
                 "components": [
                     {
-                        "name": "support",
-                        "value": 0.9,
+                        "name": "claim_support",
+                        "value": 1.0,
                         "weight": 1.0,
-                        "explanation": "The only claim is supported.",
-                        "refs": ["cv_x"],
-                    }
+                        "explanation": "1 of 1 agent claim(s) supported deterministically.",
+                        "refs": [],
+                    },
+                    {
+                        "name": "source_reliability",
+                        "value": 0.9,
+                        "weight": 0.5,
+                        "explanation": "The claim rests on src_1 (record 0.90).",
+                        "refs": ["src_1"],
+                    },
+                    {
+                        "name": "conflict",
+                        "value": 1.0,
+                        "weight": 1.0,
+                        "explanation": "No conflicting evidence.",
+                        "refs": [],
+                    },
+                    {
+                        "name": "completeness",
+                        "value": 1.0,
+                        "weight": 1.0,
+                        "explanation": "Every required field is established.",
+                        "refs": [],
+                    },
+                    {
+                        "name": "policy_flags",
+                        "value": 1.0,
+                        "weight": 0.5,
+                        "explanation": "No rule flagged.",
+                        "refs": [],
+                    },
                 ],
-                "escalation_threshold": 0.7,
+                "escalation_threshold": 0.0,
+                "source_reliability": {"record": 0.9},
+                "calibration": "uncalibrated",
             },
             "rationale": {
                 "text": "Supported [cv_x] and within policy [pr_max_x].",

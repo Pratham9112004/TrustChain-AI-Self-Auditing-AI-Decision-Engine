@@ -203,9 +203,9 @@ def test_unresolved_refs_cannot_repeat(minimal):
 def test_confidence_refs_must_resolve_and_be_unique(minimal):
     comp = minimal["verdict"]["confidence"]["components"][0]
     comp["refs"] = ["cv_x", "cv_x"]
-    expect_invalid(minimal, "lists a ref twice")
+    expect_invalid(minimal, "lists a ref twice", rescore_confidence=False)
     comp["refs"] = ["cf_ghost"]
-    expect_invalid(minimal, "vd_1 --weighed--> cf_ghost: unknown id")
+    expect_invalid(minimal, "vd_1 --weighed--> cf_ghost: unknown id", rescore_confidence=False)
 
 
 def test_verdict_rationale_citations_must_resolve(minimal):

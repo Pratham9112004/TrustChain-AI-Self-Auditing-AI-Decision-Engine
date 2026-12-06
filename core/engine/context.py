@@ -25,6 +25,7 @@ from core.contracts import (
     Omission,
     PolicyResult,
     PolicyRule,
+    SelfConsistency,
     Source,
     Verdict,
 )
@@ -67,8 +68,10 @@ class AuditContext:
     pack: VerificationPack | None = None
     #: The policy pack the rules came from, if any (selected by the pipeline).
     policy: PolicyPack | None = None
-    #: Source reliability priors used to weigh conflicting evidence.
+    #: Source reliability priors used to weigh conflicting evidence and score confidence.
     reliability: SourceRegistry = field(default_factory=SourceRegistry)
+    #: Re-runs of the agent submitted with the proposal (self-consistency), if any.
+    self_consistency: SelfConsistency | None = None
 
     # ---- artifacts, filled by stages in pipeline order
     sources: tuple[Source, ...] = ()

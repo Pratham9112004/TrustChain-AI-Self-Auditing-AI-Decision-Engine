@@ -218,7 +218,8 @@ the value policy is evaluated on. Blockers come from one shared function,
 every stage except reference resolution was a stub that said so in its step summary;
 Phase 3 replaced claim verification and added the observe and omission stages
 (ADR-021, ADR-023); Phase 4 replaced conflicts, policy and missing information
-(ADR-028). The stub confidence is 0.0, so no verdict can be APPROVE yet.
+(ADR-028); Phase 5 replaced confidence (ADR-031). Until then the stub confidence was
+0.0, so no verdict could be APPROVE.
 **Rejected.** *A single `audit()` function:* no seams to replace or test one step, and
 the steps in the trace would be hand-written narration. *A mutable shared blackboard:*
 a stage could overwrite an earlier finding, and outputs couldn't be attributed to a
@@ -604,3 +605,70 @@ empty registry has a version too), because they change conflict resolutions.
 **Consequences.** Confidence (0.0) and decide (any blocker escalates) are still stubs, so
 no verdict can be APPROVE or DENY yet. The verdict vocabulary question (APPROVE/DENY vs
 ALLOW/BLOCK) is still open for the decide phase.
+
+## ADR-029: Confidence is a decomposed weighted product, recomputed by the trace, labelled uncalibrated
+
+**Context.** The brief: a decomposed confidence (claim support, source reliability,
+optional agreement, conflict penalty, completeness) with an explicit, justified
+combination formula, labelled UNCALIBRATED until outcomes exist; principle 7 forbids
+presenting an uncalibrated number as a probability.
+**Decision.** Method `evidence_product_v1`. Components are in [0, 1], 1 meaning no doubt:
+`claim_support` (deterministic SUPPORTED 1, LLM-only 0.5, else 0; no claims: 0),
+`source_reliability` (mean over SUPPORTED claims of `1 - prod(1 - prod r_s)` over each
+claim's independent evidence bases, `r_s` the source type's prior mean),
+`agreement` (only with samples: `(k+1)/(n+1)` over distinct re-runs), `conflict`
+(`prod(1 - severity * (1 - top share))`), `completeness` (`1 - sum(impact) / n`, with n
+the fields the rules read plus other missing fields, blocking 1, degrading 0.5) and
+`policy_flags` (share of rules not failed with FLAG, honouring ADR-008). The overall is
+`prod(value ** weight)`, with per-domain exponents in the policy pack's `confidence:`
+section (defaults 1, except source reliability and flags at 0.5), next to
+`escalation_threshold`. The scorer is a pure function in `core/contracts/confidence.py`;
+`AuditTrace` recomputes every component, ref and the overall from its own findings and
+rejects an unknown method or a claim of calibration. `ConfidenceBreakdown` carries
+`calibration: uncalibrated` (and `calibration_model` once calibrated).
+**Rejected.** *Weighted arithmetic mean:* compensatory, so zero support can hide behind
+completeness. *Normalised geometric mean:* a neutral component still dilutes the
+others. *Minimum:* only one component would ever matter. *Logistic regression or a
+Bayesian network:* need outcomes or invented conditional probabilities; calibration
+(later) fits on top of these components. *Checking only the formula in the trace:* a
+hand-edited component would pass.
+**Consequences.** Neutral components are neutral, doubts compound, and each component
+moves the score in its own direction (one-at-a-time tests). All constants are hand-set.
+Losing a claim's support never raises the score while the source-reliability weight is
+at most the claim-support weight. Confidence covers how well the proposal is grounded;
+policy DENY/ESCALATE stay blockers and are not counted again. Full log:
+[PHASE5_DECISIONS.md](PHASE5_DECISIONS.md).
+
+## ADR-030: Self-consistency samples are inputs counted by the auditor, never produced by it
+
+**Context.** Optional self-consistency: re-run the agent N times at temperature > 0 and
+measure decision agreement, without the auditor grading the agent with its own help or
+breaking replay.
+**Decision.** The integration re-runs the agent (`@audited(auditor, samples=N)` calls the
+agent function N more times with the same arguments) and submits the re-runs with the
+proposal: `AuditPipeline.audit(proposal, samples)` or `POST /audit/sampled` with an
+`AuditRequest`. Samples must come from the same agent and version on the same task, or
+the request is refused (`SampleMismatchError`, HTTP 422). The trace records each
+sample's ID, content hash and decision (`AuditTrace.self_consistency`); the hashes join
+the input fingerprint (unchanged when there are none). Duplicates and copies of the
+proposal count once at most.
+**Rejected.** *The auditor calling the agent:* breaks independence and can't work over
+REST. *An agreement rate reported by the agent:* self-grading. *Embedding whole sample
+proposals in the trace:* bloat for what is a count.
+**Consequences.** Agreement measures stability, not correctness, and the auditor can't
+tell a genuine re-run from a fabricated one. `POST /audit` and one-argument auditor
+callables are unchanged.
+
+## ADR-031: Phase 5 replaces the confidence stub; one definition of evidence bases
+
+**Decision.** `EvidenceConfidence` (`evidence_confidence@1.0.0`) replaces the stub and
+only gathers configuration: threshold and weights from the policy pack, the reliability
+of each case source type from the priors. `claim_evidence` and the new `claim_bases`
+live in `core/contracts/lineage.py`; the conflict detector (ADR-026) and the confidence
+scorer both use `claim_bases`, so they can't disagree about what a claim rests on. The
+decide stage (still the stub rule, `stub_decider@0.2.0`) states the confidence and its
+label in the rationale.
+**Consequences.** Verdicts can now be APPROVE: a proposal with no blockers and confidence
+at or above the threshold keeps the agent's decision. The example trace and test
+builders carry recomputed breakdowns. Calibration, agent reliability and the real decide
+stage are still to come.

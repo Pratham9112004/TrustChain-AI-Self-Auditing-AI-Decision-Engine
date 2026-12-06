@@ -18,10 +18,15 @@ traces.
   file (a resolved debt conflict that carries into the DTI, an unresolved employer
   conflict, a human-approval rule, a forbidden hard pull) and a thin file with a ranked
   missing-information report; exits non-zero if any finding differs from the planted one.
+- `phase5_confidence.py`: a clean loan file approved with its full confidence breakdown,
+  then one change at a time (an unsupported claim, no priors, an unstable agent, the two
+  Phase 4 files) with a table of which component each lowers; exits non-zero unless each
+  change lowers its own component and the overall score.
 
 ```bash
 uv run python -m demos.phase1_skeleton
 uv run python -m demos.phase2_evidence
 uv run python -m demos.phase3_verification
 uv run python -m demos.phase4_policy
+uv run python -m demos.phase5_confidence
 ```

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
+
 from pydantic import Field, model_validator
 
 from core.contracts.common import Contract, FieldPath, NonEmptyText, Probability, Slug, Version
@@ -32,17 +34,27 @@ class ConfidenceComponent(Contract):
     )
 
 
+class CalibrationStatus(StrEnum):
+    #: A heuristic score in [0, 1]. It ranks proposals but is NOT a probability.
+    UNCALIBRATED = "uncalibrated"
+    #: Mapped onto observed outcome frequencies by the named calibration model.
+    CALIBRATED = "calibrated"
+
+
 class ConfidenceBreakdown(Contract):
-    """How likely the auditor thinks the *proposed* decision is correct, and why.
+    """How sure the auditor is that the *proposed* decision is correct, and why.
 
     ``overall`` is the quantity that gets calibrated against outcomes: "of proposals the
-    auditor scored 0.8, about 80% turned out correct". The contract does not fix the
-    aggregation formula. ``method`` names it and every component is recorded, so the
-    overall value can be recomputed and audited.
+    auditor scored 0.8, about 80% turned out correct". Until that has been done it is a
+    score, not a probability, and ``calibration`` says so (principle 7). ``method``
+    names the aggregation formula and every component is recorded, so the trace
+    recomputes the overall value (ADR-029).
     """
 
-    overall: Probability
-    method: Slug = Field(description="Aggregation method + version, e.g. 'weighted_mean_v1'.")
+    overall: Probability = Field(
+        description="Confidence in [0, 1]. A probability only when calibration is 'calibrated'."
+    )
+    method: Slug = Field(description="Aggregation method + version, e.g. 'evidence_product_v1'.")
     components: tuple[ConfidenceComponent, ...] = Field(min_length=1)
     escalation_threshold: Probability = Field(
         description="Below this the verdict cannot be APPROVE (LOW_CONFIDENCE blocker)."
@@ -54,6 +66,18 @@ class ConfidenceBreakdown(Contract):
     agent_reliability: Probability | None = Field(
         default=None, description="Learned track record of the proposing agent, if any."
     )
+    calibration: CalibrationStatus = Field(
+        default=CalibrationStatus.UNCALIBRATED,
+        description="Whether `overall` has been calibrated against outcomes.",
+    )
+    calibration_model: Version | None = Field(
+        default=None, description="Calibration model id@version; set exactly when calibrated."
+    )
+
+    @property
+    def is_probability(self) -> bool:
+        """Only a calibrated overall may be read or shown as a probability."""
+        return self.calibration is CalibrationStatus.CALIBRATED
 
     @property
     def below_threshold(self) -> bool:
@@ -64,4 +88,6 @@ class ConfidenceBreakdown(Contract):
         names = [c.name for c in self.components]
         if len(set(names)) != len(names):
             raise ValueError("confidence: duplicate component names")
+        if self.is_probability != (self.calibration_model is not None):
+            raise ValueError("confidence: a calibration model is named exactly when calibrated")
         return self

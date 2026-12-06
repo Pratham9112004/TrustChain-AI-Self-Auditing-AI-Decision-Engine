@@ -8,6 +8,11 @@ description: Affordability, credit and control rules for consumer loans.
 
 conflicts: {min_margin: 0.5}
 
+# Confidence (ADR-029): below the threshold, LOW_CONFIDENCE blocks approval. The score is
+# UNCALIBRATED until outcomes exist; the threshold and weights are hand-set like the priors.
+confidence:
+  escalation_threshold: 0.5
+
 rules:
   - id: rule_loan.income_established
     kind: required_evidence

@@ -2,25 +2,29 @@
 
 The SDK may import only ``core.contracts`` (ADR-001), so it never calls the auditor
 engine directly. It talks to an ``Auditor``: anything with
-``audit(DecisionProposal) -> AuditedDecision``. There are two transports:
+``audit(DecisionProposal, samples=()) -> AuditedDecision``, where ``samples`` are
+optional re-runs of the agent for self-consistency. There are two transports:
 
 - ``InProcessAuditor`` wraps a callable that the *integrator* provides, for example a
   ``core.engine.AuditPipeline``'s ``audit`` method. The agent code never touches it.
-- ``HttpAuditor`` POSTs the proposal to the REST API (``POST /audit``).
+- ``HttpAuditor`` POSTs the proposal to the REST API (``POST /audit``, or
+  ``POST /audit/sampled`` when there are samples).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
 import httpx2
 
-from core.contracts import AuditedDecision, DecisionProposal
+from core.contracts import AuditedDecision, AuditRequest, DecisionProposal
 
 
 class Auditor(Protocol):
-    def audit(self, proposal: DecisionProposal) -> AuditedDecision: ...
+    def audit(
+        self, proposal: DecisionProposal, samples: Sequence[DecisionProposal] = ()
+    ) -> AuditedDecision: ...
 
 
 class AuditRequestError(RuntimeError):
@@ -42,10 +46,18 @@ def _error_detail(response: httpx2.Response) -> object:
 
 
 class InProcessAuditor:
-    def __init__(self, audit_fn: Callable[[DecisionProposal], AuditedDecision]) -> None:
+    """Wraps ``audit_fn(proposal)``, e.g. ``AuditPipeline.audit``. With samples it is
+    called as ``audit_fn(proposal, samples)``, so a function that takes only a proposal
+    keeps working as long as nobody samples."""
+
+    def __init__(self, audit_fn: Callable[..., AuditedDecision]) -> None:
         self._audit_fn = audit_fn
 
-    def audit(self, proposal: DecisionProposal) -> AuditedDecision:
+    def audit(
+        self, proposal: DecisionProposal, samples: Sequence[DecisionProposal] = ()
+    ) -> AuditedDecision:
+        if samples:
+            return self._audit_fn(proposal, tuple(samples))
         return self._audit_fn(proposal)
 
 
@@ -70,11 +82,16 @@ class HttpAuditor:
         self._owns_client = client is None
         self._client = client or httpx2.Client(base_url=base_url or "", timeout=timeout)
 
-    def audit(self, proposal: DecisionProposal) -> AuditedDecision:
+    def audit(
+        self, proposal: DecisionProposal, samples: Sequence[DecisionProposal] = ()
+    ) -> AuditedDecision:
+        if samples:
+            path = "/audit/sampled"
+            body = AuditRequest(proposal=proposal, samples=tuple(samples)).model_dump_json()
+        else:
+            path, body = "/audit", proposal.model_dump_json()
         response = self._client.post(
-            "/audit",
-            content=proposal.model_dump_json(),
-            headers={"content-type": "application/json"},
+            path, content=body, headers={"content-type": "application/json"}
         )
         if response.status_code != httpx2.codes.OK:
             raise AuditRequestError(response.status_code, _error_detail(response))

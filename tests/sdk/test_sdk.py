@@ -41,7 +41,9 @@ def test_decorator_returns_an_audited_decision_in_process(in_process):
     result = audited(in_process)(agent)()
     assert isinstance(result, AuditedDecision)
     assert result.trace.proposal == agent()
-    assert result.decision is Decision.ESCALATE_TO_HUMAN
+    # one supported claim, nothing against it, confidence 0.71 >= 0.5: approved
+    assert result.decision is Decision.APPROVE
+    assert not result.requires_human
 
 
 def test_decorator_passes_arguments_and_keeps_metadata(in_process):
@@ -131,3 +133,52 @@ def test_http_auditor_closes_only_its_own_client():
     with HttpAuditor(client=given):
         pass
     assert not given.is_closed
+
+
+# ---------------------------------------------------------------------- self-consistency
+
+
+class Sampler:
+    """An agent that proposes approve first, then the given decisions on re-runs."""
+
+    def __init__(self, *reruns: str) -> None:
+        self.decisions = ["approve", *reruns]
+        self.calls: list[tuple] = []
+
+    def __call__(self, case_id: str = "C-1") -> DecisionProposal:
+        i = len(self.calls)
+        self.calls.append((case_id,))
+        p = proposal([claim("clm_a", "ev_1")], case_id=case_id, pid=f"prop_r{i}")
+        return p.model_copy(update={"proposed_decision": Decision(self.decisions[i])})
+
+
+@pytest.mark.parametrize("transport", ["in_process", "rest"])
+def test_samples_re_run_the_agent_and_feed_agreement(transport, in_process, client):
+    auditor = in_process if transport == "in_process" else HttpAuditor(client=client)
+    agent_fn = Sampler("approve", "deny")
+    result = audited(auditor, samples=2)(agent_fn)(case_id="C-1")
+    assert agent_fn.calls == [("C-1",)] * 3  # the original and two re-runs, same args
+    assert result.trace.proposal.id == "prop_r0"  # the first call is what gets audited
+    assert [s.proposal_id for s in result.trace.self_consistency.samples] == [
+        "prop_r1",
+        "prop_r2",
+    ]
+    agreement = next(c for c in result.verdict.confidence.components if c.name == "agreement")
+    assert agreement.value == pytest.approx(2 / 3, abs=1e-6)
+
+
+def test_without_samples_the_agent_runs_once_and_one_argument_auditors_still_work():
+    agent_fn = Sampler()
+    result = audited(InProcessAuditor(lambda p: pipeline().audit(p)))(agent_fn)()
+    assert len(agent_fn.calls) == 1 and result.trace.self_consistency is None
+
+
+def test_rerun_results_must_be_proposals_too(in_process):
+    answers = iter([agent(), "not a proposal"])
+    with pytest.raises(TypeError, match="must return a DecisionProposal"):
+        audited(in_process, samples=1)(lambda: next(answers))()
+
+
+def test_negative_samples_are_refused():
+    with pytest.raises(ValueError, match="samples must be >= 0"):
+        audited(InProcessAuditor(pipeline().audit), samples=-1)

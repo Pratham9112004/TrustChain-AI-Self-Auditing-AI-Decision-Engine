@@ -129,3 +129,57 @@ def test_registry_lists_each_pack_once(tmp_path):
     registry = PolicyRegistry.from_dir(tmp_path)
     assert [p.pack for p in registry.packs] == ["t"]
     assert registry.for_task("a") is registry.for_task("b")
+
+
+# ---------------------------------------------------------------------- confidence settings
+
+
+def test_confidence_settings_default_to_the_core_defaults():
+    settings = load().confidence
+    assert settings.escalation_threshold == 0.5
+    assert settings.weight_map() == {
+        "claim_support": 1.0,
+        "source_reliability": 0.5,
+        "agreement": 1.0,
+        "conflict": 1.0,
+        "completeness": 1.0,
+        "policy_flags": 0.5,
+    }
+
+
+def test_a_pack_overrides_the_threshold_and_named_weights_only():
+    settings = load(
+        confidence={"escalation_threshold": 0.7, "weights": {"conflict": 2, "agreement": 0}}
+    ).confidence
+    assert settings.escalation_threshold == 0.7
+    weights = settings.weight_map()
+    assert (weights["conflict"], weights["agreement"], weights["claim_support"]) == (2, 0, 1)
+
+
+@pytest.mark.parametrize(
+    ("confidence", "match"),
+    [
+        ({"weights": {"vibes": 1}}, "weights"),
+        ({"weights": {"conflict": -1}}, "finite and >= 0"),
+        ({"weights": {"conflict": float("inf")}}, "finite and >= 0"),
+        ({"weights": {"conflict": float("nan")}}, "finite and >= 0"),
+        ({"escalation_threshold": 1.5}, "escalation_threshold"),
+        ({"threshold": 0.5}, "threshold"),
+    ],
+)
+def test_bad_confidence_settings_are_rejected_when_the_pack_loads(confidence, match):
+    with pytest.raises(PolicyPackError, match=match):
+        load(confidence=confidence)
+
+
+def test_confidence_settings_are_part_of_the_pack_version():
+    assert load().version != load(confidence={"escalation_threshold": 0.6}).version
+    assert load().version == load(confidence={"escalation_threshold": 0.5}).version
+
+
+def test_shipped_packs_state_their_threshold():
+    packs = PolicyRegistry.from_dir(POLICY_PACKS).packs
+    assert {p.pack for p in packs} == {"expense", "loan"}
+    for pack in packs:
+        assert "confidence" in pack.model_fields_set  # stated, not defaulted
+        assert pack.confidence.escalation_threshold == 0.5

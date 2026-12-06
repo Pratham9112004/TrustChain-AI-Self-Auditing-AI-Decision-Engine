@@ -8,7 +8,8 @@ never on what the agent merely asserted.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from types import MappingProxyType
 
 from core.contracts import (
     Claim,
@@ -67,8 +68,10 @@ class UsableClaims:
         """The evidence a usable claim rests on (``core.contracts.claim_evidence``)."""
         return claim_evidence(claim_id, self.claims, self.verifications)
 
-    def source_of(self, evidence_id: str) -> str | None:
-        return self._source_of.get(evidence_id)
+    @property
+    def evidence_sources(self) -> Mapping[str, str]:
+        """Evidence ID -> the source it is an excerpt of."""
+        return MappingProxyType(self._source_of)
 
     def sources_of(self, claim_id: str) -> tuple[str, ...]:
         """Distinct sources behind a usable claim, sorted."""

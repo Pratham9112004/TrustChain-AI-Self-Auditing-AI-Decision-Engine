@@ -211,6 +211,18 @@
           ],
           "default": null
         },
+        "self_consistency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SelfConsistency"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Re-runs of the agent submitted with the proposal, if any."
+        },
         "steps": {
           "items": {
             "$ref": "#/$defs/AuditStep"
@@ -278,6 +290,14 @@
         "low_confidence"
       ],
       "title": "BlockerCode",
+      "type": "string"
+    },
+    "CalibrationStatus": {
+      "enum": [
+        "uncalibrated",
+        "calibrated"
+      ],
+      "title": "CalibrationStatus",
       "type": "string"
     },
     "CharSpan": {
@@ -608,16 +628,17 @@
     },
     "ConfidenceBreakdown": {
       "additionalProperties": false,
-      "description": "How likely the auditor thinks the *proposed* decision is correct, and why.\n\n``overall`` is the quantity that gets calibrated against outcomes: \"of proposals the\nauditor scored 0.8, about 80% turned out correct\". The contract does not fix the\naggregation formula. ``method`` names it and every component is recorded, so the\noverall value can be recomputed and audited.",
+      "description": "How sure the auditor is that the *proposed* decision is correct, and why.\n\n``overall`` is the quantity that gets calibrated against outcomes: \"of proposals the\nauditor scored 0.8, about 80% turned out correct\". Until that has been done it is a\nscore, not a probability, and ``calibration`` says so (principle 7). ``method``\nnames the aggregation formula and every component is recorded, so the trace\nrecomputes the overall value (ADR-029).",
       "properties": {
         "overall": {
+          "description": "Confidence in [0, 1]. A probability only when calibration is 'calibrated'.",
           "maximum": 1.0,
           "minimum": 0.0,
           "title": "Overall",
           "type": "number"
         },
         "method": {
-          "description": "Aggregation method + version, e.g. 'weighted_mean_v1'.",
+          "description": "Aggregation method + version, e.g. 'evidence_product_v1'.",
           "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
           "title": "Method",
           "type": "string"
@@ -663,6 +684,25 @@
           "default": null,
           "description": "Learned track record of the proposing agent, if any.",
           "title": "Agent Reliability"
+        },
+        "calibration": {
+          "$ref": "#/$defs/CalibrationStatus",
+          "default": "uncalibrated",
+          "description": "Whether `overall` has been calibrated against outcomes."
+        },
+        "calibration_model": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Calibration model id@version; set exactly when calibrated.",
+          "title": "Calibration Model"
         }
       },
       "required": [
@@ -922,6 +962,32 @@
         "share"
       ],
       "title": "ConflictSide",
+      "type": "object"
+    },
+    "ConsistencySample": {
+      "additionalProperties": false,
+      "description": "One re-run of the agent on the same task, as the auditor received it.",
+      "properties": {
+        "proposal_id": {
+          "pattern": "^prop_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Proposal Id",
+          "type": "string"
+        },
+        "proposal_hash": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Proposal Hash",
+          "type": "string"
+        },
+        "proposed_decision": {
+          "$ref": "#/$defs/Decision"
+        }
+      },
+      "required": [
+        "proposal_id",
+        "proposal_hash",
+        "proposed_decision"
+      ],
+      "title": "ConsistencySample",
       "type": "object"
     },
     "Decision": {
@@ -1822,6 +1888,25 @@
         "finished_at"
       ],
       "title": "RunInfo",
+      "type": "object"
+    },
+    "SelfConsistency": {
+      "additionalProperties": false,
+      "description": "Re-runs of the agent (sampled at temperature > 0) submitted with the proposal.\n\nThe auditor only counts decisions. It cannot tell a genuine re-run from a copy, so\nbyte-identical samples, and samples identical to the proposal, count once at most.",
+      "properties": {
+        "samples": {
+          "items": {
+            "$ref": "#/$defs/ConsistencySample"
+          },
+          "minItems": 1,
+          "title": "Samples",
+          "type": "array"
+        }
+      },
+      "required": [
+        "samples"
+      ],
+      "title": "SelfConsistency",
       "type": "object"
     },
     "Source": {

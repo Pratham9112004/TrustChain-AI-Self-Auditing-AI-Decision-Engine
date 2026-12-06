@@ -5,6 +5,9 @@ A pack is data (``plugins/policy_packs/*.yaml``)::
     pack: expense
     task_kinds: [expense_reimbursement]
     conflicts: {min_margin: 0.5}      # optional: how clear a reliability vote must be
+    confidence:                       # optional (ADR-029)
+      escalation_threshold: 0.5       #   below this, LOW_CONFIDENCE blocks approval
+      weights: {source_reliability: 0.5}   # exponents; unnamed components keep defaults
     rules:
       - id: rule_expense.max_amount
         kind: threshold
@@ -26,8 +29,9 @@ from typing import Any
 
 from pydantic import Field, ValidationError, model_validator
 
-from core.contracts import BasePolicyRule, PolicyRule, canonical_json
+from core.contracts import BasePolicyRule, ComponentName, PolicyRule, canonical_json
 from core.contracts.common import Contract, Probability, Slug
+from core.contracts.confidence import DEFAULT_ESCALATION_THRESHOLD, DEFAULT_WEIGHTS
 from core.contracts.hashing import sha256_hex
 from core.strict_yaml import StrictYamlError, read_strict_yaml
 
@@ -47,11 +51,35 @@ class ConflictSettings(Contract):
     )
 
 
+class ConfidenceSettings(Contract):
+    escalation_threshold: Probability = Field(
+        default=DEFAULT_ESCALATION_THRESHOLD,
+        description="Confidence below this blocks approval (LOW_CONFIDENCE).",
+    )
+    weights: dict[ComponentName, float] = Field(
+        default_factory=dict,
+        description="Exponent per confidence component; components not named keep the "
+        "default. 0 records a component without letting it count.",
+    )
+
+    @model_validator(mode="after")
+    def _finite_non_negative(self) -> ConfidenceSettings:
+        bad = sorted(k for k, w in self.weights.items() if not 0 <= w < float("inf"))
+        if bad:
+            raise ValueError(f"confidence weights must be finite and >= 0: {bad}")
+        return self
+
+    def weight_map(self) -> dict[str, float]:
+        """Every component's exponent: the defaults, overridden by this pack."""
+        return {k.value: self.weights.get(k, w) for k, w in DEFAULT_WEIGHTS.items()}
+
+
 class PolicyPack(Contract):
     pack: Slug
     task_kinds: tuple[Slug, ...] = Field(min_length=1)
     description: str | None = None
     conflicts: ConflictSettings = ConflictSettings()
+    confidence: ConfidenceSettings = ConfidenceSettings()
     rules: tuple[PolicyRule, ...] = ()
 
     @model_validator(mode="after")

@@ -66,7 +66,9 @@ def test_trace_is_mostly_empty_and_escalates(results, path):
         ),
     }
     assert t.observations == t.conflicts == t.policy_results == t.missing_info == ()
-    assert t.verdict.confidence.overall == 0.0
+    # half the claims supported, on a receipt with no declared prior (0.5, counted half)
+    assert t.verdict.confidence.overall == pytest.approx(0.5 * 0.5**0.5, abs=1e-6)
+    assert t.verdict.confidence.below_threshold
 
 
 def test_both_paths_produce_the_same_audit(results):

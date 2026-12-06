@@ -19,8 +19,8 @@ from core.engine import (
 )
 from core.engine.stages import (
     ClaimVerifier,
+    EvidenceConfidence,
     ReferenceResolver,
-    StubConfidence,
     StubDecider,
     TraceAssembler,
     default_stages,
@@ -150,7 +150,7 @@ def test_run_times_come_from_the_injected_clock():
 def test_component_versions_name_the_stages():
     v = pipeline().component_versions
     assert v.verifier == "layered_verifier@1.0.0"
-    assert v.confidence == "stub_confidence@0.1.0"
+    assert v.confidence == "evidence_confidence@1.0.0"
     assert v.policy_pack == "none@0.0.0"
     assert v.auditor.startswith("0.1.0+")
 
@@ -222,14 +222,14 @@ def test_misconfigured_pipelines_are_rejected_when_built(stages, message):
 
 def test_a_stage_cannot_return_undeclared_artifacts():
     sneaky = Stage(StepKind.RESOLVE_REFERENCES, updates={"verdict": None})
-    p = AuditPipeline([sneaky, StubConfidence(), decide(), trace()], standard_store())
+    p = AuditPipeline([sneaky, EvidenceConfidence(), decide(), trace()], standard_store())
     with pytest.raises(StageContractError, match="undeclared slots"):
         p.audit(proposal())
 
 
 def test_the_last_stage_must_actually_produce_a_trace():
     lazy = Stage(None, writes=["trace"])
-    p = AuditPipeline([StubConfidence(), decide(), lazy], standard_store())
+    p = AuditPipeline([EvidenceConfidence(), decide(), lazy], standard_store())
     with pytest.raises(StageContractError, match="did not produce a trace"):
         p.audit(proposal())
 

@@ -1,8 +1,20 @@
 """Public data contracts. Import from here, not from submodules."""
 
-from core.contracts.assessment import ConfidenceBreakdown, ConfidenceComponent, Prediction
-from core.contracts.audited import AuditedDecision
+from core.contracts.assessment import (
+    CalibrationStatus,
+    ConfidenceBreakdown,
+    ConfidenceComponent,
+    Prediction,
+)
+from core.contracts.audited import AuditedDecision, AuditRequest
 from core.contracts.common import SCHEMA_VERSION, Contract, Decision
+from core.contracts.confidence import (
+    ComponentName,
+    ConsistencySample,
+    SampleMismatchError,
+    SelfConsistency,
+    score_confidence,
+)
 from core.contracts.evidence import (
     CharSpan,
     Claim,
@@ -39,6 +51,7 @@ from core.contracts.findings import (
 )
 from core.contracts.hashing import canonical_json, content_hash
 from core.contracts.ids import IdPrefix, kind_of, make_id
+from core.contracts.lineage import claim_bases, claim_evidence
 from core.contracts.policy import (
     BLOCKING_EFFECTS,
     BasePolicyRule,
@@ -66,7 +79,6 @@ from core.contracts.trace import (
     EdgeRelation,
     RunInfo,
     StepKind,
-    claim_evidence,
     clearable_by,
     compute_input_fingerprint,
     forbidden_findings,
@@ -84,6 +96,7 @@ __all__ = [
     "BLOCKING_EFFECTS",
     "SCHEMA_VERSION",
     "AttributedCause",
+    "AuditRequest",
     "AuditStep",
     "AuditTrace",
     "AuditedDecision",
@@ -91,9 +104,11 @@ __all__ = [
     "BetaPrior",
     "Blocker",
     "BlockerCode",
+    "CalibrationStatus",
     "CharSpan",
     "Claim",
     "ClaimVerification",
+    "ComponentName",
     "ComponentVersions",
     "ConfidenceBreakdown",
     "ConfidenceComponent",
@@ -101,6 +116,7 @@ __all__ = [
     "ConflictKind",
     "ConflictResolution",
     "ConflictSide",
+    "ConsistencySample",
     "Contract",
     "Decision",
     "DecisionCorrectness",
@@ -134,6 +150,8 @@ __all__ = [
     "RuleKind",
     "RuleSeverity",
     "RunInfo",
+    "SampleMismatchError",
+    "SelfConsistency",
     "Source",
     "SourceRequirementRule",
     "SourceTypePrior",
@@ -148,6 +166,7 @@ __all__ = [
     "VerificationLayer",
     "VerificationStatus",
     "canonical_json",
+    "claim_bases",
     "claim_evidence",
     "clearable_by",
     "compute_blockers",
@@ -158,5 +177,6 @@ __all__ = [
     "kind_of",
     "make_id",
     "missing_info_order_key",
+    "score_confidence",
     "validate_feedback",
 ]

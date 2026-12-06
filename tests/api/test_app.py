@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from api.app import app as default_app
 from api.app import create_app
-from core.contracts import AuditedDecision
+from core.contracts import AuditedDecision, Decision
 from core.engine import AuditPipeline, StageOutput
 from core.engine.stages import ClaimVerifier, default_stages
 from tests.engine.builders import claim, fixed_clock, pipeline, proposal, standard_store
@@ -163,3 +163,41 @@ def test_concurrent_requests_get_their_own_audits():
     for p, result in results:
         assert result.trace.proposal_hash == p.content_hash()
         assert result.trace.replay_view() == pipeline().audit(p).trace.replay_view()
+
+
+# ---------------------------------------------------------------------- POST /audit/sampled
+
+
+def rerun(p, decision, i=0):
+    return p.model_copy(update={"id": f"prop_s{i}", "proposed_decision": Decision(decision)})
+
+
+def test_sampled_audit_matches_the_engine(client):
+    p = proposal([claim("clm_a", "ev_1")])
+    samples = [rerun(p, "approve", 0), rerun(p, "deny", 1)]
+    request = {"proposal": body(p), "samples": [body(s) for s in samples]}
+    r = client.post("/audit/sampled", json=request)
+    assert r.status_code == 200
+    result = AuditedDecision.model_validate_json(r.content)
+    assert result.trace.replay_view() == pipeline().audit(p, samples).trace.replay_view()
+    names = [c.name for c in result.verdict.confidence.components]
+    assert "agreement" in names
+
+
+def test_a_sample_of_another_agent_gets_422(client):
+    p = proposal([claim("clm_a", "ev_1")])
+    other = p.model_copy(update={"id": "prop_s", "agent_id": "someone-else"})
+    r = client.post("/audit/sampled", json={"proposal": body(p), "samples": [body(other)]})
+    assert r.status_code == 422
+    assert "someone-else" in json.dumps(r.json())
+
+
+def test_a_sampled_request_needs_samples(client):
+    p = proposal([claim("clm_a", "ev_1")])
+    r = client.post("/audit/sampled", json={"proposal": body(p), "samples": []})
+    assert r.status_code == 422
+
+
+def test_openapi_documents_the_sampled_endpoint(client):
+    spec = client.get("/openapi.json").json()
+    assert "AuditRequest" in json.dumps(spec["paths"]["/audit/sampled"])

@@ -11,7 +11,9 @@ from __future__ import annotations
 from pydantic import Field, model_validator
 
 from core.contracts.common import Contract, Decision
+from core.contracts.confidence import SelfConsistency
 from core.contracts.ids import TraceId
+from core.contracts.proposal import DecisionProposal
 from core.contracts.trace import AuditTrace
 from core.contracts.verdict import Verdict
 
@@ -42,4 +44,19 @@ class AuditedDecision(Contract):
             raise ValueError(
                 f"decision {self.decision} != trace verdict {self.trace.verdict.decision}"
             )
+        return self
+
+
+class AuditRequest(Contract):
+    """``POST /audit/sampled``: a proposal plus re-runs of the same agent on the same
+    task, for the self-consistency component of confidence (ADR-029)."""
+
+    proposal: DecisionProposal
+    samples: tuple[DecisionProposal, ...] = Field(
+        min_length=1, description="Re-runs of the agent, sampled at temperature > 0."
+    )
+
+    @model_validator(mode="after")
+    def _same_agent_and_task(self) -> AuditRequest:
+        SelfConsistency.from_proposals(self.proposal, self.samples)  # raises on a mismatch
         return self

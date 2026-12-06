@@ -19,6 +19,7 @@ from core.contracts import (
     Rationale,
     ToolCall,
     UnsupportedReason,
+    VerificationStatus,
 )
 from tests.engine.builders import (
     T0,
@@ -54,9 +55,23 @@ def blocker_codes(result) -> set[BlockerCode]:
 
 
 @pytest.mark.parametrize("proposed", ["approve", "deny", "escalate_to_human"])
-def test_every_proposed_decision_is_escalated_by_the_skeleton(proposed):
+def test_a_supported_proposal_with_nothing_against_it_keeps_its_decision(proposed):
+    """One deterministically SUPPORTED claim on a source with no declared prior (0.5):
+    confidence 0.5 ** 0.5 (source reliability counts half), above the 0.5 threshold."""
     result = audit(proposal([claim("clm_a", "ev_1")], decision=proposed))
     assert result.verdict.proposed_decision is Decision(proposed)
+    assert result.decision is Decision(proposed)
+    assert result.verdict.blockers == ()
+    conf = result.verdict.confidence
+    assert conf.overall == pytest.approx(0.5**0.5, abs=1e-6)
+    assert not conf.is_probability
+
+
+def test_a_proposal_whose_only_claim_is_unsupported_escalates_on_low_confidence():
+    """An UNSUPPORTED claim blocks nothing by itself; zero claim support does."""
+    result = audit(proposal([claim("clm_a")]))  # cites nothing
+    assert result.trace.verifications[0].status is VerificationStatus.UNSUPPORTED
+    assert result.verdict.confidence.overall == 0.0
     assert result.decision is Decision.ESCALATE_TO_HUMAN
     assert blocker_codes(result) == {BlockerCode.LOW_CONFIDENCE}
 

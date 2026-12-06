@@ -31,7 +31,8 @@ class TraceAssembler:
     def run(self, ctx: AuditContext) -> StageOutput:
         if ctx.verdict is None:
             raise StageContractError("the trace needs a verdict; no decide stage ran")
-        fingerprint = compute_input_fingerprint(ctx.proposal_hash, ctx.sources)
+        samples = ctx.self_consistency.hashes if ctx.self_consistency else ()
+        fingerprint = compute_input_fingerprint(ctx.proposal_hash, ctx.sources, samples)
         trace_id = make_id(
             IdPrefix.TRACE,
             fingerprint,
@@ -57,6 +58,7 @@ class TraceAssembler:
             conflicts=ctx.conflicts,
             missing_info=ctx.missing_info,
             prediction=None,
+            self_consistency=ctx.self_consistency,
             steps=ctx.steps,
             verdict=ctx.verdict,
         )

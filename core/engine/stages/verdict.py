@@ -30,7 +30,7 @@ from core.engine.stage import StageContractError, StageOutput
 
 class StubDecider:
     name: ClassVar[str] = "stub_decider"
-    version: ClassVar[str] = "0.1.0"
+    version: ClassVar[str] = "0.2.0"
     step_kind: ClassVar[StepKind | None] = StepKind.DECIDE
     writes: ClassVar[frozenset[str]] = frozenset({"verdict"})
 
@@ -51,8 +51,12 @@ class StubDecider:
 
         counts = Counter(b.code.value for b in blockers)
         reasons = ", ".join(f"{code} x{n}" for code, n in sorted(counts.items()))
-        text = f"Agent proposed {proposed.value}; auditor decided {decision.value}. " + (
-            f"Blockers: {reasons}." if blockers else "No blockers."
+        conf = ctx.confidence
+        text = (
+            f"Agent proposed {proposed.value}; auditor decided {decision.value}. "
+            + (f"Blockers: {reasons}. " if blockers else "No blockers. ")
+            + f"Confidence {conf.overall:.2f} ({conf.calibration.value}; threshold "
+            f"{conf.escalation_threshold:.2f})."
         )
         verdict = Verdict(
             id=make_id(IdPrefix.VERDICT, ctx.proposal_hash),

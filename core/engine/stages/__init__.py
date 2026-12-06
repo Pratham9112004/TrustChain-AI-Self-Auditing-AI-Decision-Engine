@@ -1,14 +1,15 @@
 """Audit stages, in pipeline order.
 
 Real: reference resolution (with the case-file sweep), observation, claim verification,
-omission detection, conflict detection, policy evaluation, missing information. Still
-stubs: confidence and decide.
+omission detection, conflict detection, policy evaluation, missing information,
+confidence. Still a stub: decide.
 """
 
 from __future__ import annotations
 
+from core.contracts.confidence import DEFAULT_ESCALATION_THRESHOLD
 from core.engine.stage import Stage
-from core.engine.stages.confidence import DEFAULT_ESCALATION_THRESHOLD, StubConfidence
+from core.engine.stages.confidence import EvidenceConfidence
 from core.engine.stages.conflicts import ConflictDetector
 from core.engine.stages.evidence import ReferenceResolver
 from core.engine.stages.missing import CompletenessChecker
@@ -36,7 +37,7 @@ def default_stages(
         ConflictDetector(),
         PolicyEvaluator(),
         CompletenessChecker(),
-        StubConfidence(escalation_threshold),
+        EvidenceConfidence(escalation_threshold),
         StubDecider(),
         TraceAssembler(),
     ]
@@ -46,11 +47,11 @@ __all__ = [
     "ClaimVerifier",
     "CompletenessChecker",
     "ConflictDetector",
+    "EvidenceConfidence",
     "Observer",
     "OmissionDetector",
     "PolicyEvaluator",
     "ReferenceResolver",
-    "StubConfidence",
     "StubDecider",
     "TraceAssembler",
     "default_stages",

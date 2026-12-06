@@ -1,6 +1,6 @@
 # TrustChain AI: Architecture
 
-> Status: **Phase 4: policy engine, conflicts, missing information.** The contracts, the staged auditor pipeline,
+> Status: **Phase 5: confidence.** The contracts, the staged auditor pipeline,
 > the `@audited` SDK decorator and `POST /audit` run end to end (Phase 1). Phase 2 added
 > evidence adapters with re-readable provenance, a SQLite evidence store that keeps raw
 > content, Beta reliability priors per source type, and the evidence graph. Phase 3 makes
@@ -10,9 +10,13 @@
 > used. Phase 4 adds policy packs with five generic rule kinds (PASS / FAIL /
 > NOT_EVALUABLE with evidence), conflicts weighed by source reliability (resolved only on
 > a clear margin), and missing information ranked by the blockers each item would clear
-> ([decision log](PHASE4_DECISIONS.md)). Confidence and decide are still stubs, so every
-> verdict is currently `ESCALATE_TO_HUMAN`. The simulator and UI are the *planned*
-> design. Section 11 shows what exists today.
+> ([decision log](PHASE4_DECISIONS.md)). Phase 5 scores confidence: a decomposed,
+> **uncalibrated** weighted product of claim support, source reliability, optional
+> agreement across re-runs of the agent, conflict, completeness and soft-rule flags,
+> recomputed by the trace ([decision log](PHASE5_DECISIONS.md)). Decide is still the
+> stub rule (any blocker escalates, otherwise the agent's decision stands), so verdicts
+> can now be `APPROVE`. The simulator and UI are the *planned* design. Section 11 shows
+> what exists today.
 
 ## 1. What the system does
 
@@ -115,8 +119,10 @@ flowchart LR
 - **Solid arrows** carry data. **Dotted arrows** carry configuration or learned parameters.
 - **The agent never touches the auditor's internals.** `sdk/` may import only
   `core.contracts`, so an agent built on the SDK can construct proposals and read
-  verdicts but cannot call the verifier, the policy engine or the confidence code. A test
-  enforces this (ADR-002).
+  verdicts but cannot call the verifier, the policy engine or the pipeline's stages. A
+  test enforces this (ADR-002). The pure functions a trace uses to re-check itself
+  (`compute_blockers`, `score_confidence`) are contracts, so anyone can verify a trace;
+  running them yields no verdict, and a trace with narrated numbers is rejected.
 - **The agent's claims are hypotheses.** The auditor reads the evidence itself (its
   *observations*, `obs_`) and compares. Policy is evaluated only on observations and on
   agent claims that passed verification.
@@ -236,8 +242,10 @@ classDiagram
     }
     class ConfidenceBreakdown {
       overall
+      method
       escalation_threshold
       components
+      calibration
     }
     class Outcome {
       id: out_
@@ -280,9 +288,9 @@ classDiagram
 | `MissingInfo` | A field a policy rule needs but the auditor could not establish (`absent`, `unverified`, `disputed`, `uncorroborated`), ranked by the blockers supplying it would clear (`rank`, `would_clear`, `unblocks`, ADR-027). |
 | `PolicyRule`, `PolicyResult` | One of five rule kinds (`threshold`, `required_evidence`, `source_requirement`, `human_approval`, `forbidden`; ADR-025) and its evaluation: PASS / FAIL / NOT_EVALUABLE, the claims and evidence it rests on, the subjects it judged, an explanation. |
 | `Prediction` | Optional auditor forecast of the outcome (what `Outcome` is compared with). |
-| `ConfidenceBreakdown` | The auditor's probability that the *proposed* decision is correct, with recorded components. |
+| `ConfidenceBreakdown` | How sure the auditor is that the *proposed* decision is correct: an overall score, its `method`, every component with its weight and refs, the source reliabilities used, and `calibration` (`uncalibrated` until outcomes calibrate it; only then is it a probability; ADR-029). |
 | `Verdict` | The ruling: decision, blockers, confidence, rationale. |
-| `AuditTrace` | The bundle of all the above for one audit, plus the reasoning path (`AuditStep`s). |
+| `AuditTrace` | The bundle of all the above for one audit, plus the reasoning path (`AuditStep`s) and any self-consistency samples (re-runs of the agent: ID, hash, decision; ADR-030). |
 | `Outcome`, `ErrorAttribution` | Later, append-only records: what happened, and who was to blame. |
 
 ## 5. IDs and cross-references
@@ -473,6 +481,7 @@ cross-references, so full validation needs the Python models:
 | Policy, prediction and conflict resolution use only observations or SUPPORTED agent claims | ❌ | ✅ |
 | One result per snapshotted rule; result effect matches the rule | ❌ | ✅ |
 | Policy result evidence = the evidence its claims rest on; field rules cite only claims about their field; forbidden-rule status and subjects recomputed | ❌ | ✅ |
+| Confidence breakdown recomputed from the trace: every component's value and refs, the overall, the reliability of exactly the case's source types; an uncalibrated method can't claim calibration; samples are in the input fingerprint | ❌ | ✅ |
 | Conflict sides partition its claims; shares = softmax of weights, sorted; resolved ⇔ margin > 0 and ≥ `min_margin`; chosen claim on the top side | ❌ | ✅ |
 | One missing item per field; ranks 1..n; `would_clear`, `unblocks` and the order recomputed from the verdict's blockers | ❌ | ✅ |
 | Derivations acyclic | ❌ | ✅ |
@@ -482,13 +491,31 @@ cross-references, so full validation needs the Python models:
 
 ## 9. Confidence, outcomes and learning
 
-- `ConfidenceBreakdown.overall` is defined as the auditor's probability that the
-  **proposed** decision is correct. That gives a single quantity to calibrate against
-  outcomes, including for escalated cases. Components (e.g. citation support, source
-  agreement, completeness) are recorded with their inputs, so the number can be
-  recomputed. The aggregation formula is named in `method` and chosen in the engine phase.
-- The breakdown also snapshots the learned **reliability per source type** and of the
-  **proposing agent** at decision time.
+- `ConfidenceBreakdown.overall` is meant to become the auditor's probability that the
+  **proposed** decision is correct: a single quantity to calibrate against outcomes,
+  including for escalated cases. Until it is calibrated it is a **score**, labelled
+  `calibration: uncalibrated`, never shown as a probability (principle 7).
+- Method `evidence_product_v1` (ADR-029), each component in [0, 1] with 1 = no doubt:
+
+  | Component | Value | Refs |
+  |---|---|---|
+  | `claim_support` | credited share of agent claims: deterministic SUPPORTED 1, LLM-only 0.5, else 0 | verifications short of full credit |
+  | `source_reliability` | mean over SUPPORTED claims of `1 - prod(1 - prod r_s)` over the claim's independent evidence bases | sources used |
+  | `agreement` (optional) | `(k+1)/(n+1)`: share of all runs (original + distinct re-runs) with the proposed decision | none |
+  | `conflict` | `prod(1 - severity * (1 - top share))` | conflicts |
+  | `completeness` | `1 - sum(impact) / n` (blocking 1, degrading 0.5; n = fields the rules read + other missing fields) | missing items |
+  | `policy_flags` | `1 - flagged / rules evaluated` (FAIL with effect FLAG) | flagged results |
+
+  `overall = prod(value ** weight)`: a neutral component changes nothing, doubts
+  compound, and a zero with positive weight is decisive. Weights and the escalation
+  threshold come from the policy pack's `confidence:` section. The scorer is a pure
+  function in `core/contracts/confidence.py`, and `AuditTrace` recomputes the whole
+  breakdown, so it is computed, never narrated.
+- Self-consistency samples (re-runs of the agent at temperature > 0) are submitted by the
+  integration (`@audited(samples=N)`, `POST /audit/sampled`) and only counted by the
+  auditor; their hashes are part of the input fingerprint (ADR-030).
+- The breakdown also snapshots the **reliability per source type** used (hand-set priors
+  today, learned later) and, once outcomes exist, that of the **proposing agent**.
 - An **Outcome** arrives later (from the simulator in the demo): the actual value of the
   predicted target, plus optionally revealed true facts.
 - **ErrorAttribution** judges both parties: `proposal_correctness` and
@@ -504,7 +531,8 @@ cross-references, so full validation needs the Python models:
 
 - Auditor IDs are content-derived (`make_id`), so the same inputs produce the same IDs.
 - `proposal_hash` covers the proposal exactly as submitted. `input_fingerprint` covers
-  the proposal hash plus every resolved source's ID and content hash.
+  the proposal hash plus every resolved source's ID and content hash, and the content
+  hashes of any self-consistency samples.
 - `component_versions` names everything on the auditor side whose change could change the
   verdict: auditor, policy pack, verifier, verification pack, source priors, confidence
   method, extractor, risk model, LLM.
@@ -517,9 +545,11 @@ cross-references, so full validation needs the Python models:
 core/contracts/      ✅ Phase 0: Pydantic contracts, ID scheme, hashing, schema export
                         Phase 1: AuditedDecision, shared compute_blockers(), external_refs()
                         Phase 2: Provenance.span (CharSpan / JsonPointerSpan), BetaPrior
+                        Phase 5: confidence scorer + calibration label, SelfConsistency,
+                        AuditRequest, lineage (claim_evidence, claim_bases)
 core/engine/         ✅ Phase 1: staged pipeline, AuditContext, case-scoped evidence store
 core/engine/stages/  ⏳ real: resolve (+ case-file sweep), observe, verify, omissions,
-                        conflicts, policy, missing info; stubs: confidence, decide;
+                        conflicts, policy, missing info, confidence; stub: decide;
                         predict is not in the pipeline yet
 core/verification/   ✅ Phase 3: packs, matchers, observations + derivations, layered
                         verifier, omissions, LLM layer (provider, cache, MockLLM,
@@ -530,20 +560,24 @@ core/policy/         ✅ Phase 4: policy packs + registry, rule evaluation per w
 core/evidence/       ✅ Phase 2: adapter protocol, span checks, SQLite store, SourceRegistry
 core/graph/          ✅ Phase 2: build_graph, lineage, for/against, render, GraphRepository
 core/storage/        ✅ Phase 2: one SQLite database (SQLAlchemy Core tables)
-plugins/policy_packs ✅ Phase 4: expense.yaml, loan.yaml (all five rule kinds)
+plugins/policy_packs ✅ Phase 4: expense.yaml, loan.yaml (all five rule kinds);
+                        Phase 5: confidence threshold + weights
 plugins/adapters     ✅ Phase 2: text document, tool output, DB row, API response
 plugins/source_priors ✅ Phase 2: Beta priors per source type (expense.yaml; Phase 4: loan.yaml)
 plugins/verification_packs ✅ Phase 3: expense.yaml, loan.yaml (field maps, tolerances, materiality)
 plugins/llm          ✅ Phase 3: AnthropicProvider (optional [llm] extra)
-sdk/                 ✅ Phase 1: @audited, InProcessAuditor, HttpAuditor (imports only core.contracts)
-api/                 ✅ Phase 1: FastAPI app, POST /audit, GET /health (not wired to GraphRepository yet)
+sdk/                 ✅ Phase 1: @audited, InProcessAuditor, HttpAuditor (imports only core.contracts);
+                        Phase 5: @audited(samples=N) re-runs for self-consistency
+api/                 ✅ Phase 1: FastAPI app, POST /audit, GET /health (not wired to GraphRepository yet);
+                        Phase 5: POST /audit/sampled
 demos/               ✅ Phase 1: mock agent + skeleton demo; Phase 2: evidence-layer demo;
-                        Phase 3: claim-verification demo; Phase 4: policy demo
+                        Phase 3: claim-verification demo; Phase 4: policy demo;
+                        Phase 5: confidence demo
 evals/               ✅ Phase 3: labelled claim-verification set, runner, generated report
 simulator/           ⏳ synthetic world with hidden ground truth
 frontend/            ⏳ trace and evidence-graph viewer
-docs/                ✅ this file, DECISIONS.md, PHASE4_DECISIONS.md, schemas/, examples/
-tests/               ✅ contracts, engine, evidence, verification, conflicts, policy, evals,
+docs/                ✅ this file, DECISIONS.md, PHASE4/5_DECISIONS.md, schemas/, examples/
+tests/               ✅ contracts, engine, evidence, verification, conflicts, policy, confidence, evals,
                         graph, plugins, storage, sdk, api, demos, layout and dependency rules
 ```
 
@@ -554,7 +588,7 @@ flowchart LR
     P["DecisionProposal"] --> R["resolve references<br/>+ sweep case file"]
     R --> O["observe<br/>(field map + derivations)"] --> V["verify claims<br/>(3 layers)"]
     V --> OM["omissions"] --> C["conflicts<br/>(reliability vote)"] --> PO["policy<br/>(per world)"]
-    PO --> M["missing info<br/>(ranked)"] --> CO["confidence<br/>(stub: 0.0)"] --> D["decide<br/>(stub rule)"]
+    PO --> M["missing info<br/>(ranked)"] --> CO["confidence<br/>(uncalibrated product)"] --> D["decide<br/>(stub rule)"]
     D --> T["trace assembler<br/>(validates)"] --> AD["AuditedDecision"]
 ```
 

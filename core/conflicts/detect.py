@@ -41,9 +41,11 @@ from core.contracts import (
     ConflictResolution,
     ConflictSide,
     IdPrefix,
+    claim_bases,
     make_id,
 )
 from core.contracts.findings import resolves
+from core.contracts.lineage import Basis
 from core.evidence.reliability import SourceRegistry
 from core.verification.matching import Agreement, compare, infer_spec
 from core.verification.pack import FieldType, VerificationPack
@@ -56,24 +58,10 @@ DECISIVE_SEVERITY = 1.0
 #: Severity of a conflict on any other field.
 OTHER_SEVERITY = 0.5
 
-Basis = frozenset[str]
-
 
 def _bases(claim: Claim, usable: UsableClaims) -> set[Basis]:
-    if claim.author is IdPrefix.OBSERVATION:
-        sources = usable.sources_of(claim.id)
-        return {frozenset(sources)} if sources else set()
-    # A usable agent claim is SUPPORTED, so it has a verification, and the observations
-    # that verification names are in the audit.
-    out: set[Basis] = set()
-    v = usable.verifications[claim.id]
-    for q in v.citations:
-        src = usable.source_of(q.evidence_id)
-        if src is not None:
-            out.add(frozenset({src}))
-    for o in v.observation_ids:
-        out |= _bases(usable.claims[o], usable)
-    return out
+    """The claim's evidence bases (``core.contracts.claim_bases``, shared with confidence)."""
+    return claim_bases(claim.id, usable.claims, usable.verifications, usable.evidence_sources)
 
 
 def reliability(source_id: str, usable: UsableClaims, registry: SourceRegistry) -> float:

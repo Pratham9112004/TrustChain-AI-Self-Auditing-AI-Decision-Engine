@@ -25,9 +25,9 @@ from core.engine.stages import (
     ClaimVerifier,
     CompletenessChecker,
     ConflictDetector,
+    EvidenceConfidence,
     PolicyEvaluator,
     ReferenceResolver,
-    StubConfidence,
     StubDecider,
     TraceAssembler,
 )
@@ -209,15 +209,25 @@ def test_completeness_with_nothing_missing_says_so():
 # ---------------------------------------------------------------------- confidence
 
 
-def test_confidence_stub_reports_zero_below_the_threshold():
-    c = StubConfidence().run(context(proposal())).updates["confidence"]
+def test_confidence_of_a_proposal_without_claims_is_zero_and_uncalibrated():
+    out = EvidenceConfidence().run(context(proposal()))
+    c = out.updates["confidence"]
     assert c.overall == 0.0
     assert c.below_threshold
-    assert [comp.name for comp in c.components] == ["not_computed"]
+    assert c.method == "evidence_product_v1"
+    assert c.calibration.value == "uncalibrated" and not c.is_probability
+    assert [comp.name for comp in c.components] == [
+        "claim_support",
+        "source_reliability",
+        "conflict",
+        "completeness",
+        "policy_flags",
+    ]
+    assert "uncalibrated" in out.summary and "below the escalation threshold" in out.summary
 
 
-def test_confidence_threshold_is_configurable():
-    c = StubConfidence(escalation_threshold=0.8).run(context(proposal())).updates["confidence"]
+def test_confidence_threshold_is_configurable_without_a_policy_pack():
+    c = EvidenceConfidence(escalation_threshold=0.8).run(context(proposal())).updates["confidence"]
     assert c.escalation_threshold == 0.8
 
 
@@ -236,7 +246,7 @@ def test_decider_escalates_when_anything_blocks():
 
 
 def test_decider_escalates_on_low_confidence():
-    low = StubConfidence().run(context(proposal())).updates["confidence"]
+    low = EvidenceConfidence().run(context(proposal())).updates["confidence"]
     ctx = context(proposal(), confidence=low)
     v = StubDecider().run(ctx).updates["verdict"]
     assert v.decision is Decision.ESCALATE_TO_HUMAN
@@ -249,7 +259,8 @@ def test_decider_keeps_the_proposed_decision_without_blockers(proposed):
     v = StubDecider().run(ctx).updates["verdict"]
     assert v.decision is Decision(proposed)
     assert v.blockers == ()
-    assert v.rationale.text.endswith("No blockers.")
+    assert "No blockers." in v.rationale.text
+    assert v.rationale.text.endswith("Confidence 0.90 (uncalibrated; threshold 0.50).")
 
 
 def test_decider_takes_every_finding_as_input():
@@ -275,7 +286,8 @@ def test_trace_assembler_needs_a_verdict():
 
 def test_trace_assembler_records_run_times_from_the_clock():
     p = proposal()
-    ctx = context(p, confidence=confident())
+    real = EvidenceConfidence(escalation_threshold=0.0).run(context(p)).updates["confidence"]
+    ctx = context(p, confidence=real)
     later = T0 + timedelta(seconds=2)
     ctx = replace(ctx, clock=lambda: later, **StubDecider().run(ctx).updates)
     decide = AuditStep(
