@@ -159,7 +159,8 @@ def test_a_new_entry_after_a_logged_head_is_appended_to_it(repo, db):
 # ---------------------------------------------------------------- the triggers
 
 
-@pytest.mark.parametrize("table", t.APPEND_ONLY, ids=lambda x: x.name)
+# The feedback and learning-ledger tables are covered with populated rows in tests/feedback.
+@pytest.mark.parametrize("table", (t.audit_log, t.traces, t.outcomes), ids=lambda x: x.name)
 def test_triggers_refuse_update_and_delete(repo, db, table):
     with pytest.raises(DatabaseError, match="append-only"), db.engine.begin() as conn:
         conn.execute(

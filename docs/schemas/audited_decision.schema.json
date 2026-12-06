@@ -356,6 +356,56 @@
       "title": "BlockerCode",
       "type": "string"
     },
+    "CalibratedConfidence": {
+      "additionalProperties": false,
+      "description": "The raw confidence score mapped through the current calibration model.\n\nAdvisory: the verdict's gate still uses the raw score (the trace recomputes it).",
+      "properties": {
+        "raw": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Raw",
+          "type": "number"
+        },
+        "probability": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Probability",
+          "type": "number"
+        },
+        "model": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Model",
+          "type": "string"
+        },
+        "method": {
+          "$ref": "#/$defs/CalibrationMethod"
+        },
+        "n_outcomes": {
+          "description": "Judged outcomes the model was fit on.",
+          "minimum": 0,
+          "title": "N Outcomes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "raw",
+        "probability",
+        "model",
+        "method",
+        "n_outcomes"
+      ],
+      "title": "CalibratedConfidence",
+      "type": "object"
+    },
+    "CalibrationMethod": {
+      "enum": [
+        "none",
+        "platt",
+        "isotonic"
+      ],
+      "title": "CalibrationMethod",
+      "type": "string"
+    },
     "CalibrationStatus": {
       "enum": [
         "uncalibrated",
@@ -2571,6 +2621,18 @@
     },
     "trace": {
       "$ref": "#/$defs/AuditTrace"
+    },
+    "calibrated_confidence": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CalibratedConfidence"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The raw confidence mapped to P(proposed decision correct) by the current calibration model, when one is active. Advisory: the gate uses the raw score."
     }
   },
   "required": [

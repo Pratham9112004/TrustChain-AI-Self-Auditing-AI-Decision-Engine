@@ -20,6 +20,7 @@ Responsibilities kept in the pipeline, not in the stages (ADR-013):
 
 from __future__ import annotations
 
+import copy
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
@@ -172,6 +173,20 @@ class AuditPipeline:
     @property
     def stages(self) -> tuple[Stage, ...]:
         return self._stages
+
+    @property
+    def reliability(self) -> SourceRegistry:
+        return self._reliability
+
+    def with_reliability(self, reliability: SourceRegistry) -> AuditPipeline:
+        """The same pipeline (stages, store, packs, clock) weighing sources by ``reliability``,
+        e.g. the posteriors a learning loop produced. This pipeline is left unchanged."""
+        clone = copy.copy(self)
+        clone._reliability = reliability
+        clone.component_versions = self.component_versions.model_copy(
+            update={"source_priors": reliability.version}
+        )
+        return clone
 
     def versions_for(self, task_kind: str) -> ComponentVersions:
         """The component versions an audit of this task kind records (packs included)."""

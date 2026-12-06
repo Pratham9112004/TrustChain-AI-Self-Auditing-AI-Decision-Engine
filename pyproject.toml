@@ -39,8 +39,9 @@ packages = ["core", "plugins", "sdk", "api", "cli", "simulator"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
+addopts = "-ra --strict-markers -m 'not slow'"
 filterwarnings = ["error"]  # any warning is a test failure
+markers = ["slow: minutes-long regeneration checks (run with: uv run pytest -m slow)"]
 
 [tool.coverage.run]
 source = ["core", "plugins", "sdk", "api", "cli", "simulator", "evals"]

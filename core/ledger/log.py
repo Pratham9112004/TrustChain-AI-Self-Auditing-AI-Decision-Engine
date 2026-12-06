@@ -1,6 +1,7 @@
 """The append-only, hash-chained audit log (ADR-035).
 
-Every trace and outcome stored in the audit database gets one log entry, written in the
+Every trace, outcome, feedback record and learning-ledger update stored in the audit
+database gets one log entry, written in the
 same transaction as the record. An entry holds the hash of the record's exact stored
 bytes (``payload_hash``) and the hash of the entry before it (``prev_hash``); its own
 ``entry_hash`` covers all of that. So:
@@ -23,10 +24,17 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import Connection, func, insert, select
 
-from core.contracts import AuditTrace, Outcome, canonical_json, content_hash
+from core.contracts import (
+    AuditTrace,
+    FeedbackRecord,
+    LedgerEntry,
+    Outcome,
+    canonical_json,
+    content_hash,
+)
 from core.storage import Database
 from core.storage import schema as t
 
@@ -37,6 +45,17 @@ GENESIS = "sha256:" + "0" * 64
 class EntryKind(StrEnum):
     TRACE = "trace"  # ref_id: trace_id; payload: traces.json
     OUTCOME = "outcome"  # ref_id: outcome id; payload: outcomes.json
+    FEEDBACK = "feedback"  # ref_id: feedback id; payload: feedback.json
+    LEARNING = "learning"  # ref_id: ledger entry id; payload: learning_ledger.json
+
+
+#: The stored model of each entry kind, re-validated by ``verify_log``.
+MODELS: dict[str, type[BaseModel]] = {
+    EntryKind.TRACE.value: AuditTrace,
+    EntryKind.OUTCOME.value: Outcome,
+    EntryKind.FEEDBACK.value: FeedbackRecord,
+    EntryKind.LEARNING.value: LedgerEntry,
+}
 
 
 @dataclass(frozen=True)
@@ -186,6 +205,13 @@ def verify_log(db: Database, expect_head: str | None = None) -> LogReport:
             EntryKind.OUTCOME.value: {
                 r.id: r.json for r in conn.execute(select(t.outcomes.c.id, t.outcomes.c.json))
             },
+            EntryKind.FEEDBACK.value: {
+                r.id: r.json for r in conn.execute(select(t.feedback.c.id, t.feedback.c.json))
+            },
+            EntryKind.LEARNING.value: {
+                r.id: r.json
+                for r in conn.execute(select(t.learning_ledger.c.id, t.learning_ledger.c.json))
+            },
         }
     logged: dict[tuple[str, str], int] = {}
     for e in entries:
@@ -207,6 +233,7 @@ def verify_log(db: Database, expect_head: str | None = None) -> LogReport:
             problem = _revalidate(e.kind, text)
             if problem:
                 fail(e.seq, f"seq {e.seq}: stored {e.kind} {e.ref_id} is invalid: {problem}")
+    errors += _feedback_column_errors(db)
     for kind, rows in stored.items():
         for ref in sorted(rows):
             if (kind, ref) not in logged:
@@ -227,8 +254,39 @@ def verify_log(db: Database, expect_head: str | None = None) -> LogReport:
     )
 
 
+def _feedback_column_errors(db: Database) -> list[str]:
+    """The feedback table's lookup columns (used to pick calibration windows) must agree
+    with the logged JSON, or a window could be skewed without touching a hashed byte."""
+    errors: list[str] = []
+    with db.engine.connect() as conn:
+        rows = conn.execute(
+            select(
+                t.feedback.c.id,
+                t.feedback.c.outcome_id,
+                t.feedback.c.trace_id,
+                t.feedback.c.raw_confidence,
+                t.feedback.c.proposal_correct,
+                t.feedback.c.json,
+            )
+        ).all()
+    for r in rows:
+        try:
+            rec = FeedbackRecord.model_validate_json(r.json)
+        except ValidationError:
+            continue  # reported by the payload check
+        correct = None if rec.proposal_correct is None else int(rec.proposal_correct)
+        if (r.outcome_id, r.trace_id, r.raw_confidence, r.proposal_correct) != (
+            rec.outcome_id,
+            rec.trace_id,
+            rec.raw_confidence,
+            correct,
+        ):
+            errors.append(f"feedback {r.id}: lookup columns disagree with the stored record")
+    return errors
+
+
 def _revalidate(kind: str, text: str) -> str | None:
-    model = AuditTrace if kind == EntryKind.TRACE.value else Outcome
+    model = MODELS[kind]
     try:
         model.model_validate_json(text)
     except ValidationError as exc:

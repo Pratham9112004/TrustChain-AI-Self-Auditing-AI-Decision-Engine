@@ -36,7 +36,13 @@ def edges_of(g, edge_type: EdgeType) -> set[tuple[str, str, str | None]]:
 
 
 def test_every_graph_prefix_has_a_type_and_an_owner():
-    graph_prefixes = set(IdPrefix) - {IdPrefix.TRACE, IdPrefix.RUN, IdPrefix.ATTRIBUTION}
+    graph_prefixes = set(IdPrefix) - {
+        IdPrefix.TRACE,
+        IdPrefix.RUN,
+        IdPrefix.ATTRIBUTION,
+        IdPrefix.FEEDBACK,
+        IdPrefix.LEARNING_UPDATE,
+    }
     assert set(NODE_TYPES) == graph_prefixes
     assert set(OWNERS) == graph_prefixes
     brief = {"evidence", "claim", "policy", "verdict", "outcome"}

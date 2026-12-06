@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from core.contracts.audited import AuditedDecision
 from core.contracts.feedback import ErrorAttribution, Outcome
+from core.contracts.learning import FeedbackResult, LedgerEntry, OutcomeReport
 from core.contracts.proposal import DecisionProposal
 from core.contracts.trace import AuditTrace
 
@@ -27,6 +28,9 @@ EXPORTS: dict[str, type[BaseModel]] = {
     "decision_proposal.schema.json": DecisionProposal,
     "outcome.schema.json": Outcome,
     "error_attribution.schema.json": ErrorAttribution,
+    "outcome_report.schema.json": OutcomeReport,
+    "feedback_result.schema.json": FeedbackResult,
+    "ledger_entry.schema.json": LedgerEntry,
 }
 
 

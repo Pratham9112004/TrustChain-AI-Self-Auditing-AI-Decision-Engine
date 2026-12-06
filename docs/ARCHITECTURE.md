@@ -36,7 +36,7 @@ and a plain-language summary whose every sentence cites the trace:
 
 ```
 proposal → evidence used → observations → claim verifications → conflicts / missing info
-         → policy results → confidence → verdict → (later) outcome → error attribution
+         → policy results → confidence → verdict → outcome → (later) error attribution
 ```
 
 The trace is not written after the fact. Each record in it is produced by deterministic
@@ -533,8 +533,9 @@ cross-references, so full validation needs the Python models:
 - Self-consistency samples (re-runs of the agent at temperature > 0) are submitted by the
   integration (`@audited(samples=N)`, `POST /audit/sampled`) and only counted by the
   auditor; their hashes are part of the input fingerprint (ADR-030).
-- The breakdown also snapshots the **reliability per source type** used (hand-set priors
-  today, learned later) and, once outcomes exist, that of the **proposing agent**.
+- The breakdown also snapshots the **reliability per source type** used (the
+  hand-set priors, or the posteriors learned from outcomes since Phase 7) and, later,
+  that of the **proposing agent**.
 - An **Outcome** arrives later (from the simulator in the demo): the actual value of the
   predicted target, plus optionally revealed true facts.
 - **ErrorAttribution** judges both parties: `proposal_correctness` and
@@ -545,6 +546,18 @@ cross-references, so full validation needs the Python models:
 - Both records are append-only and linked by `trace_id`; a trace never changes after the
   verdict (ADR-009). Learned parameters are published as new versions, so every past
   verdict stays replayable.
+- **The learning loop** (Phase 7, ADR-037 to ADR-040; full log in
+  [PHASE7_DECISIONS.md](PHASE7_DECISIONS.md)): `POST /outcome` -> an outcome adapter
+  (plugin) builds the `Outcome` and judges the *proposed* decision -> a `FeedbackRecord`
+  keeps predicted (raw score; calibrated probability of the model fitted before this
+  outcome) next to actual -> revealed facts are compared with the auditor's per-source
+  observations -> each checked source type's Beta posterior is updated (prior +
+  counts discounted by 0.98 per check) and a new registry snapshot is saved -> every
+  10 judged outcomes the calibrator is refit on the latest 300 (none / Platt /
+  isotonic, shrunk toward the base rate). Every update is a `LedgerEntry` with before,
+  after and the triggering outcomes, recomputed when loaded, and logged in the
+  hash-chained audit log. The calibrated probability is attached to the
+  `AuditedDecision`, outside the trace; the gate still uses the raw score.
 
 ## 10. Determinism, replay and the audit log
 
@@ -580,6 +593,8 @@ core/contracts/      ✅ Phase 0: Pydantic contracts, ID scheme, hashing, schema
                         Phase 5: confidence scorer + calibration label, SelfConsistency,
                         AuditRequest, lineage (claim_evidence, claim_bases)
                         Phase 6: gate verdict, warnings, decide_verdict(), AuditSummary
+                        Phase 7: OutcomeReport, FeedbackRecord, BetaState, calibration
+                        math + CalibrationModel, LedgerEntry, CalibratedConfidence
 core/engine/         ✅ Phase 1: staged pipeline, AuditContext, case-scoped evidence store;
                         Phase 6: per-stage artifact store (memory / SQLite)
 core/engine/stages/  ⏳ real: resolve (+ case-file sweep), observe, verify, omissions,
@@ -587,7 +602,10 @@ core/engine/stages/  ⏳ real: resolve (+ case-file sweep), observe, verify, omi
                         rules), trace assembly from stored artifacts + summary;
                         predict is not in the pipeline yet
 core/explain/        ✅ Phase 6: template and LLM summarizers (validated citations)
-core/ledger/         ✅ Phase 6: hash-chained audit log, verify_log
+core/ledger/         ✅ Phase 6: hash-chained audit log, verify_log; Phase 7: feedback +
+                        learning entries
+core/feedback/       ✅ Phase 7: outcome adapter protocol, source checks, LearningLoop
+                        (Beta reliability with forgetting, rolling calibration, ledger)
 core/replay/         ✅ Phase 6: replay from a trace, divergence report
 core/verification/   ✅ Phase 3: packs, matchers, observations + derivations, layered
                         verifier, omissions, LLM layer (provider, cache, MockLLM,
@@ -604,20 +622,26 @@ plugins/adapters     ✅ Phase 2: text document, tool output, DB row, API respon
 plugins/source_priors ✅ Phase 2: Beta priors per source type (expense.yaml; Phase 4: loan.yaml)
 plugins/verification_packs ✅ Phase 3: expense.yaml, loan.yaml (field maps, tolerances, materiality)
 plugins/llm          ✅ Phase 3: AnthropicProvider (optional [llm] extra)
+plugins/outcomes     ✅ Phase 7: loan_repayment, revealed_decision outcome adapters
 sdk/                 ✅ Phase 1: @audited, InProcessAuditor, HttpAuditor (imports only core.contracts);
                         Phase 5: @audited(samples=N) re-runs for self-consistency
 api/                 ✅ Phase 1: FastAPI app, POST /audit, GET /health;
                         Phase 5: POST /audit/sampled; Phase 6: with a repository, every
-                        audit stored and logged, GET /traces/{id}, GET /log/verify
-cli/                 ✅ Phase 6: python -m cli verify / replay
+                        audit stored and logged, GET /traces/{id}, GET /log/verify;
+                        Phase 7: POST /outcome, GET /learning/*, learned reliability +
+                        calibrated confidence on every audit
+cli/                 ✅ Phase 6: python -m cli verify / replay (Phase 7: learned priors)
 demos/               ✅ Phase 1: mock agent + skeleton demo; Phase 2: evidence-layer demo;
                         Phase 3: claim-verification demo; Phase 4: policy demo;
-                        Phase 5: confidence demo; Phase 6: verdict + log + replay demo
+                        Phase 5: confidence demo; Phase 6: verdict + log + replay demo;
+                        Phase 7: longitudinal learning run + generated report
 evals/               ✅ Phase 3: labelled claim-verification set, runner, generated report
-simulator/           ⏳ synthetic world with hidden ground truth
+simulator/           ✅ Phase 7: loan world with hidden ground truth, a degrading source
 frontend/            ⏳ trace and evidence-graph viewer
-docs/                ✅ this file, DECISIONS.md, PHASE4/5/6_DECISIONS.md, schemas/, examples/
+docs/                ✅ this file, DECISIONS.md, PHASE4/5/6/7_DECISIONS.md, schemas/, examples/,
+                        reports/
 tests/               ✅ contracts, engine, evidence, verification, conflicts, policy, confidence, evals,
+                        feedback, simulator,
                         explain, ledger, replay, graph, plugins, storage, sdk, api, cli, demos,
                         layout and dependency rules
 ```

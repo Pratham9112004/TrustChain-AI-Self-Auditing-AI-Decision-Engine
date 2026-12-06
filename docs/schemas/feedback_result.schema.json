@@ -1,0 +1,779 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trustchain.local/schemas/FeedbackResult.json",
+  "$defs": {
+    "BetaPrior": {
+      "additionalProperties": false,
+      "properties": {
+        "alpha": {
+          "description": "Pseudo-count of correct statements.",
+          "exclusiveMinimum": 0,
+          "title": "Alpha",
+          "type": "number"
+        },
+        "beta": {
+          "description": "Pseudo-count of wrong statements.",
+          "exclusiveMinimum": 0,
+          "title": "Beta",
+          "type": "number"
+        }
+      },
+      "required": [
+        "alpha",
+        "beta"
+      ],
+      "title": "BetaPrior",
+      "type": "object"
+    },
+    "BetaState": {
+      "additionalProperties": false,
+      "description": "A source type's reliability: the hand-set prior plus discounted outcome counts.\n\nThe posterior is ``Beta(prior.alpha + correct, prior.beta + wrong)``. The counts are\nkept apart from the prior, so the prior is never counted twice.",
+      "properties": {
+        "prior": {
+          "$ref": "#/$defs/BetaPrior"
+        },
+        "correct": {
+          "description": "Discounted count of confirmed statements.",
+          "minimum": 0,
+          "title": "Correct",
+          "type": "number"
+        },
+        "wrong": {
+          "description": "Discounted count of refuted statements.",
+          "minimum": 0,
+          "title": "Wrong",
+          "type": "number"
+        },
+        "checks": {
+          "description": "Undiscounted number of checks seen so far.",
+          "minimum": 0,
+          "title": "Checks",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "prior",
+        "correct",
+        "wrong",
+        "checks"
+      ],
+      "title": "BetaState",
+      "type": "object"
+    },
+    "CalibrationMethod": {
+      "enum": [
+        "none",
+        "platt",
+        "isotonic"
+      ],
+      "title": "CalibrationMethod",
+      "type": "string"
+    },
+    "CalibrationModel": {
+      "additionalProperties": false,
+      "description": "A fitted map from the raw confidence score to P(proposed decision correct).",
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/CalibrationMethod"
+        },
+        "reason": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "n": {
+          "description": "Judged outcomes in the training window.",
+          "minimum": 0,
+          "title": "N",
+          "type": "integer"
+        },
+        "positives": {
+          "minimum": 0,
+          "title": "Positives",
+          "type": "integer"
+        },
+        "window": {
+          "minimum": 1,
+          "title": "Window",
+          "type": "integer"
+        },
+        "min_samples": {
+          "minimum": 2,
+          "title": "Min Samples",
+          "type": "integer"
+        },
+        "min_per_class": {
+          "minimum": 1,
+          "title": "Min Per Class",
+          "type": "integer"
+        },
+        "isotonic_min": {
+          "minimum": 2,
+          "title": "Isotonic Min",
+          "type": "integer"
+        },
+        "shrinkage": {
+          "minimum": 0,
+          "title": "Shrinkage",
+          "type": "number"
+        },
+        "base_rate": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Base Rate",
+          "type": "number"
+        },
+        "platt_a": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Platt A"
+        },
+        "platt_b": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Platt B"
+        },
+        "iso_x": {
+          "default": [],
+          "items": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "title": "Iso X",
+          "type": "array"
+        },
+        "iso_y": {
+          "default": [],
+          "items": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "title": "Iso Y",
+          "type": "array"
+        }
+      },
+      "required": [
+        "method",
+        "reason",
+        "n",
+        "positives",
+        "window",
+        "min_samples",
+        "min_per_class",
+        "isotonic_min",
+        "shrinkage",
+        "base_rate"
+      ],
+      "title": "CalibrationModel",
+      "type": "object"
+    },
+    "CalibrationPoint": {
+      "additionalProperties": false,
+      "properties": {
+        "outcome_id": {
+          "pattern": "^out_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Outcome Id",
+          "type": "string"
+        },
+        "raw": {
+          "description": "Confidence score the audit recorded.",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Raw",
+          "type": "number"
+        },
+        "correct": {
+          "description": "Whether the proposed decision turned out right.",
+          "title": "Correct",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "outcome_id",
+        "raw",
+        "correct"
+      ],
+      "title": "CalibrationPoint",
+      "type": "object"
+    },
+    "CalibrationUpdate": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalibrationModel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "$ref": "#/$defs/CalibrationModel"
+        },
+        "training": {
+          "description": "The window the model was fit on.",
+          "items": {
+            "$ref": "#/$defs/CalibrationPoint"
+          },
+          "title": "Training",
+          "type": "array"
+        },
+        "ece_raw": {
+          "description": "ECE of the raw scores on the window.",
+          "minimum": 0,
+          "title": "Ece Raw",
+          "type": "number"
+        },
+        "ece_before": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ECE of the previous model on the window, if active.",
+          "title": "Ece Before"
+        },
+        "ece_after": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ECE of the new model on the window (in-sample), if active.",
+          "title": "Ece After"
+        }
+      },
+      "required": [
+        "before",
+        "after",
+        "training",
+        "ece_raw"
+      ],
+      "title": "CalibrationUpdate",
+      "type": "object"
+    },
+    "Decision": {
+      "description": "The three possible outputs. Abstaining is a first-class decision (principle 4).",
+      "enum": [
+        "approve",
+        "deny",
+        "escalate_to_human"
+      ],
+      "title": "Decision",
+      "type": "string"
+    },
+    "FeedbackRecord": {
+      "additionalProperties": false,
+      "description": "The auditor's reading of one outcome, linked to the audit it is about.",
+      "properties": {
+        "id": {
+          "pattern": "^fb_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "outcome_id": {
+          "pattern": "^out_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Outcome Id",
+          "type": "string"
+        },
+        "trace_id": {
+          "pattern": "^trc_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Trace Id",
+          "type": "string"
+        },
+        "adapter": {
+          "description": "Outcome adapter name@version.",
+          "pattern": "^\\S{1,64}$",
+          "title": "Adapter",
+          "type": "string"
+        },
+        "proposed_decision": {
+          "$ref": "#/$defs/Decision"
+        },
+        "verdict": {
+          "$ref": "#/$defs/VerdictCode"
+        },
+        "proposal_correct": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Was the proposed decision right? None: the adapter cannot judge it.",
+          "title": "Proposal Correct"
+        },
+        "raw_confidence": {
+          "description": "The audit's (uncalibrated) score.",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Raw Confidence",
+          "type": "number"
+        },
+        "calibrated_confidence": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "P(correct) from the calibration model current *before* this outcome arrived (a prequential forecast: the model never saw this outcome).",
+          "title": "Calibrated Confidence"
+        },
+        "calibration_model": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Calibration Model"
+        },
+        "source_checks": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceCheck"
+          },
+          "title": "Source Checks",
+          "type": "array"
+        },
+        "recorded_at": {
+          "format": "date-time",
+          "title": "Recorded At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "outcome_id",
+        "trace_id",
+        "adapter",
+        "proposed_decision",
+        "verdict",
+        "proposal_correct",
+        "raw_confidence",
+        "recorded_at"
+      ],
+      "title": "FeedbackRecord",
+      "type": "object"
+    },
+    "LedgerEntry": {
+      "additionalProperties": false,
+      "description": "One learning update: before, after, and the outcomes that triggered it.",
+      "properties": {
+        "id": {
+          "pattern": "^lu_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "seq": {
+          "minimum": 1,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/LedgerKind"
+        },
+        "subject": {
+          "description": "The source type, or 'confidence' for calibration.",
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Subject",
+          "type": "string"
+        },
+        "triggered_by": {
+          "items": {
+            "pattern": "^out_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Triggered By",
+          "type": "array"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "reliability": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReliabilityUpdate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "calibration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalibrationUpdate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "seq",
+        "kind",
+        "subject",
+        "triggered_by",
+        "created_at"
+      ],
+      "title": "LedgerEntry",
+      "type": "object"
+    },
+    "LedgerKind": {
+      "enum": [
+        "source_reliability",
+        "calibration"
+      ],
+      "title": "LedgerKind",
+      "type": "string"
+    },
+    "Outcome": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^out_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "trace_id": {
+          "pattern": "^trc_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Trace Id",
+          "type": "string"
+        },
+        "case_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+          "title": "Case Id",
+          "type": "string"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "title": "Observed At",
+          "type": "string"
+        },
+        "target": {
+          "description": "Same target as the trace's Prediction, if any.",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Target",
+          "type": "string"
+        },
+        "actual": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Observed value of the target, e.g. true = defaulted.",
+          "title": "Actual"
+        },
+        "revealed_facts": {
+          "description": "Ground-truth field values revealed after the fact (may be partial).",
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "propertyNames": {
+            "maxLength": 128
+          },
+          "title": "Revealed Facts",
+          "type": "object"
+        },
+        "reported_by": {
+          "description": "Who reported the outcome, e.g. 'simulator'.",
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Reported By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "trace_id",
+        "case_id",
+        "observed_at",
+        "target",
+        "actual",
+        "reported_by"
+      ],
+      "title": "Outcome",
+      "type": "object"
+    },
+    "ReliabilityUpdate": {
+      "additionalProperties": false,
+      "properties": {
+        "source_type": {
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Source Type",
+          "type": "string"
+        },
+        "discount": {
+          "description": "Forgetting factor per check.",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Discount",
+          "type": "number"
+        },
+        "before": {
+          "$ref": "#/$defs/BetaState"
+        },
+        "after": {
+          "$ref": "#/$defs/BetaState"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/SourceCheck"
+          },
+          "minItems": 1,
+          "title": "Checks",
+          "type": "array"
+        },
+        "registry_before": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Registry Before",
+          "type": "string"
+        },
+        "registry_after": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Registry After",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_type",
+        "discount",
+        "before",
+        "after",
+        "checks",
+        "registry_before",
+        "registry_after"
+      ],
+      "title": "ReliabilityUpdate",
+      "type": "object"
+    },
+    "SourceCheck": {
+      "additionalProperties": false,
+      "description": "One source statement compared with a fact the outcome revealed.",
+      "properties": {
+        "observation_id": {
+          "description": "The auditor's reading of the source.",
+          "pattern": "^obs_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Observation Id",
+          "type": "string"
+        },
+        "source_id": {
+          "pattern": "^src_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Source Id",
+          "type": "string"
+        },
+        "source_type": {
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Source Type",
+          "type": "string"
+        },
+        "field": {
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "stated": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the source said (the observation's value).",
+          "title": "Stated"
+        },
+        "actual": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the outcome revealed.",
+          "title": "Actual"
+        },
+        "correct": {
+          "title": "Correct",
+          "type": "boolean"
+        },
+        "explanation": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Explanation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "observation_id",
+        "source_id",
+        "source_type",
+        "field",
+        "stated",
+        "actual",
+        "correct",
+        "explanation"
+      ],
+      "title": "SourceCheck",
+      "type": "object"
+    },
+    "VerdictCode": {
+      "description": "The auditor's ruling on the proposed action, from most to least permissive.",
+      "enum": [
+        "allow",
+        "allow_with_warnings",
+        "escalate_to_human",
+        "block"
+      ],
+      "title": "VerdictCode",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``POST /outcome`` response: the stored outcome, its reading and what was learned.",
+  "properties": {
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    },
+    "record": {
+      "$ref": "#/$defs/FeedbackRecord"
+    },
+    "ledger": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/LedgerEntry"
+      },
+      "title": "Ledger",
+      "type": "array"
+    },
+    "source_priors": {
+      "description": "Reliability registry version after learning.",
+      "pattern": "^\\S{1,64}$",
+      "title": "Source Priors",
+      "type": "string"
+    },
+    "calibration_model": {
+      "anyOf": [
+        {
+          "pattern": "^\\S{1,64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Current calibration model, if one is active.",
+      "title": "Calibration Model"
+    }
+  },
+  "required": [
+    "outcome",
+    "record",
+    "source_priors"
+  ],
+  "title": "FeedbackResult",
+  "type": "object"
+}

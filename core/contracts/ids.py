@@ -12,8 +12,9 @@ Who assigns which IDs:
 - **Policy pack** -- ``rule``. Global, and paired with a rule version.
 - **Auditor** -- ``obs``, ``cv``, ``om``, ``pr``, ``cf``, ``mi``, ``pred``, ``step``, ``vd``.
   Unique within the trace; content-derived with ``make_id`` so replays match.
-- **Records outside the graph** -- ``trc``, ``out``, ``ea`` (content-derived) and
-  ``run`` (random: it identifies one execution and is excluded from replay comparison).
+- **Records outside the graph** -- ``trc``, ``out``, ``ea``, ``fb`` (feedback records),
+  ``lu`` (learning-ledger updates) (content-derived) and ``run`` (random: it identifies
+  one execution and is excluded from replay comparison).
 
 Inside one trace every node ID is unique, so the globally unique reference to a node is
 ``(trace_id, node_id)``. The contracts only check the *shape* of an ID; hand-written
@@ -59,6 +60,8 @@ class IdPrefix(StrEnum):
     RUN = "run"
     OUTCOME = "out"
     ATTRIBUTION = "ea"
+    FEEDBACK = "fb"
+    LEARNING_UPDATE = "lu"
 
 
 STORE_PREFIXES = frozenset({IdPrefix.SOURCE, IdPrefix.EVIDENCE})
@@ -111,6 +114,8 @@ TraceId = Annotated[str, _id(IdPrefix.TRACE)]
 RunId = Annotated[str, _id(IdPrefix.RUN)]
 OutcomeId = Annotated[str, _id(IdPrefix.OUTCOME)]
 AttributionId = Annotated[str, _id(IdPrefix.ATTRIBUTION)]
+FeedbackId = Annotated[str, _id(IdPrefix.FEEDBACK)]
+LearningUpdateId = Annotated[str, _id(IdPrefix.LEARNING_UPDATE)]
 
 #: A claim asserted by the agent (``clm_``) or observed by the auditor (``obs_``).
 ClaimId = Annotated[str, _id(IdPrefix.AGENT_CLAIM, IdPrefix.OBSERVATION)]

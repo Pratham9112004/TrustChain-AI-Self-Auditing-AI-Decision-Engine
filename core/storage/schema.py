@@ -95,6 +95,34 @@ outcomes = Table(
     Column("json", Text, nullable=False),
 )
 
+# ------------------------------------------------------------------ outcome feedback
+
+#: The auditor's reading of each outcome (ADR-037): one per trace, in arrival order.
+feedback = Table(
+    "feedback",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("seq", Integer, nullable=False, unique=True),
+    Column("outcome_id", String, ForeignKey("outcomes.id"), nullable=False, unique=True),
+    Column("trace_id", String, ForeignKey("traces.trace_id"), nullable=False, unique=True),
+    Column("raw_confidence", Float, nullable=False),
+    Column("proposal_correct", Integer, nullable=True),  # 1 / 0, NULL = not judged
+    Column("json", Text, nullable=False),
+)
+
+#: The learning ledger (ADR-040): every reliability update and calibration refit, with
+#: before/after and the outcomes that triggered it. ``subject`` is the source type, or
+#: 'confidence' for calibration; the latest entry per subject is the current state.
+learning_ledger = Table(
+    "learning_ledger",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("seq", Integer, nullable=False, unique=True),
+    Column("kind", String, nullable=False),
+    Column("subject", String, nullable=False, index=True),
+    Column("json", Text, nullable=False),
+)
+
 graph_nodes = Table(
     "graph_nodes",
     metadata,
@@ -173,7 +201,7 @@ llm_cache = Table(
 #: Tables whose rows are never changed or removed once written (ADR-035). The triggers
 #: are defence in depth: ``core.ledger.verify_log`` checks the bytes and does not rely
 #: on them.
-APPEND_ONLY = (audit_log, traces, outcomes)
+APPEND_ONLY = (audit_log, traces, outcomes, feedback, learning_ledger)
 
 for _table in APPEND_ONLY:
     for _op in ("UPDATE", "DELETE"):

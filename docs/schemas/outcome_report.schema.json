@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trustchain.local/schemas/OutcomeReport.json",
+  "additionalProperties": false,
+  "description": "``POST /outcome``: an outcome in a domain's own terms, read by a named adapter.",
+  "properties": {
+    "trace_id": {
+      "pattern": "^trc_[a-z0-9][a-z0-9_.-]{0,63}$",
+      "title": "Trace Id",
+      "type": "string"
+    },
+    "adapter": {
+      "description": "Outcome adapter that reads the payload.",
+      "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+      "title": "Adapter",
+      "type": "string"
+    },
+    "payload": {
+      "additionalProperties": true,
+      "description": "Domain-specific; the adapter validates it.",
+      "title": "Payload",
+      "type": "object"
+    },
+    "observed_at": {
+      "format": "date-time",
+      "title": "Observed At",
+      "type": "string"
+    },
+    "reported_by": {
+      "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+      "title": "Reported By",
+      "type": "string"
+    }
+  },
+  "required": [
+    "trace_id",
+    "adapter",
+    "payload",
+    "observed_at",
+    "reported_by"
+  ],
+  "title": "OutcomeReport",
+  "type": "object"
+}

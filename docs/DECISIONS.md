@@ -756,3 +756,56 @@ divergent stage and the differing JSON paths, or FAILED (e.g. a cache miss).
 **Consequences.** All Phase 5 and 6 demo audits replay identically. Settings that are not
 versioned (the stage default escalation threshold) are caught as DIVERGED, not
 VERSION_MISMATCH.
+
+## ADR-037: Outcomes arrive through domain adapters and are linked to their audit
+
+**Context.** Deliverable 5 needs outcomes in, compared with what the audit predicted,
+while the core stays domain-agnostic.
+**Decision.** `POST /outcome` takes an `OutcomeReport` (trace ID, adapter name, domain
+payload). A plugin `OutcomeAdapter` turns it into an `Outcome` and judges whether the
+*proposed* decision was right (None for an escalation). The `FeedbackRecord` keeps the
+proposal, verdict, raw score, the calibrated probability of the model fitted *before*
+the outcome (prequential), and the source checks: revealed facts compared with the
+auditor's per-source observations using the verification pack's comparison. One outcome
+per audit (409 on a second).
+**Rejected.** *Clients posting a `correct` flag:* hides the judgement rule.
+*Blaming the cited sources for a wrong decision:* a wrong decision is not a wrong fact.
+**Consequences.** Outcomes, feedback records and ledger entries are append-only and in
+the hash-chained log. Corrections to an outcome are not supported yet.
+
+## ADR-038: Source reliability is a Beta posterior with forgetting
+
+**Context.** Priors (ADR-016) were hand-set; a source that degrades must be caught.
+**Decision.** Per source type, `Beta(alpha0 + correct, beta0 + wrong)` where the counts
+are discounted by 0.98 before each check (memory ~50 checks) and kept apart from the
+prior. Each update publishes a new registry snapshot; audits record the version, the
+API rebuilds its pipeline with it, and replay loads stored snapshots.
+**Rejected.** *Plain accumulation:* averages years of history, so degradation shows late.
+*A sliding window of counts:* cliffs when old checks drop out.
+**Consequences.** In the longitudinal run the degrading bureau falls from 0.975 to about
+0.61 while other sources move less than 0.03. Certainty is capped at ~50 checks.
+
+## ADR-039: Rolling-window calibration with guards and shrinkage, kept outside the trace
+
+**Context.** Principle 7: the score may be shown as a probability only once outcomes
+calibrate it, and measurably.
+**Decision.** Every 10 judged outcomes, refit on the latest 300: no model below 30
+points or 5 of either label; Platt (smoothed targets) below 150; isotonic from 150; then
+shrink toward the base rate with weight `n / (n + 20)`. Pure Python, rounded, so a fit
+is reproducible. The calibrated probability is attached to the `AuditedDecision`, not
+written into the trace, and the gate still uses the raw score.
+**Rejected.** *scikit-learn:* results can shift between versions, which would break
+ledger recomputation. *Gating on the calibrated value now:* needs the calibrator in the
+trace and a re-chosen threshold; deferred.
+**Consequences.** Calibration error (ECE per 100 cases, prequential) falls from 0.11 to
+0.02-0.05 in the run, and lags a drift by up to a window.
+
+## ADR-040: A learning ledger whose entries recompute themselves
+
+**Context.** Learning must be measurable and auditable: what changed, from what, why.
+**Decision.** Each reliability update and calibration refit is a `LedgerEntry` with
+before, after and the triggering outcome IDs. A reliability entry is re-derived from its
+checks on load; a calibration entry is re-fitted from its stored training window and
+its ECE values recomputed. Current learned state is read back from the latest entries.
+**Rejected.** *A mutable "current parameters" table:* a second copy that can drift.
+**Consequences.** `verify_log` re-checks every update. A calibration entry is ~20 KB.

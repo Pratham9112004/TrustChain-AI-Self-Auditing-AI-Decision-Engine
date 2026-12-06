@@ -117,6 +117,17 @@ def test_checker_catches_violations():
         "core/verification/usable.py",
         "demos/phase4_policy.py",
         "docs/PHASE4_DECISIONS.md",
+        "docs/PHASE7_DECISIONS.md",
+        "docs/reports/phase7_learning.md",
+        "docs/reports/phase7/longitudinal.csv",
+        "docs/schemas/feedback_result.schema.json",
+        "core/feedback/loop.py",
+        "core/contracts/calibration.py",
+        "core/contracts/learning.py",
+        "plugins/outcomes/loan.py",
+        "plugins/outcomes/decision.py",
+        "simulator/loan_world.py",
+        "demos/phase7_learning.py",
         "plugins/adapters",
         "plugins/adapters/text_document.py",
         "plugins/adapters/tool_output.py",
@@ -146,7 +157,14 @@ def test_repository_layout(path):
 
 @pytest.mark.parametrize(
     "package",
-    ["core.verification", "core.conflicts", "core.policy", "core.explain", "core.ledger"],
+    [
+        "core.verification",
+        "core.conflicts",
+        "core.policy",
+        "core.explain",
+        "core.ledger",
+        "core.feedback",
+    ],
 )
 def test_audit_logic_never_loads_the_engine(package):
     """Verification, conflict, policy, summary and log logic only; the engine's stages

@@ -4,6 +4,11 @@ The SDK and ``POST /audit`` both return this. It wraps the full ``AuditTrace``, 
 repeats the trace ID, the verdict, the proposed action and whether it may run at the top
 level, so that a client in any language can act on the result without walking the trace.
 The repeated fields must match the trace, so they can't disagree with it.
+
+``calibrated_confidence`` (ADR-039) is set only by a deployment that learns from
+outcomes: the trace's raw score mapped through the current calibration model. It is
+advisory and kept outside the trace, because the trace must stay recomputable from its
+own records; its raw score must equal the trace's.
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ from pydantic import Field, model_validator
 from core.contracts.common import Contract, Decision
 from core.contracts.confidence import SelfConsistency
 from core.contracts.ids import TraceId
+from core.contracts.learning import CalibratedConfidence
 from core.contracts.proposal import DecisionProposal
 from core.contracts.trace import AuditTrace
 from core.contracts.verdict import VerdictCode
@@ -26,6 +32,13 @@ class AuditedDecision(Contract):
         description="True for ALLOW and ALLOW_WITH_WARNINGS: the proposed action may run."
     )
     trace: AuditTrace
+    calibrated_confidence: CalibratedConfidence | None = Field(
+        default=None,
+        description=(
+            "The raw confidence mapped to P(proposed decision correct) by the current "
+            "calibration model, when one is active. Advisory: the gate uses the raw score."
+        ),
+    )
 
     @property
     def requires_human(self) -> bool:
@@ -60,7 +73,23 @@ class AuditedDecision(Contract):
             raise ValueError(f"may_execute must be {vd.may_execute} for {vd.code}")
         if self.trace.summary is None:
             raise ValueError("an audited decision carries a plain-language summary")
+        cc = self.calibrated_confidence
+        if cc is not None and cc.raw != vd.confidence.overall:
+            raise ValueError(
+                f"calibrated_confidence.raw {cc.raw} != trace confidence {vd.confidence.overall}"
+            )
         return self
+
+    def with_calibration(self, calibrated: CalibratedConfidence | None) -> AuditedDecision:
+        """The same decision with a calibrated confidence attached (validated)."""
+        return AuditedDecision(
+            trace_id=self.trace_id,
+            verdict=self.verdict,
+            proposed_decision=self.proposed_decision,
+            may_execute=self.may_execute,
+            trace=self.trace,
+            calibrated_confidence=calibrated,
+        )
 
 
 class AuditRequest(Contract):

@@ -32,6 +32,17 @@ def priors_candidates() -> list[SourceRegistry]:
     ]
 
 
+def priors_for(version: str | None, db: Database) -> SourceRegistry:
+    """A shipped priors file with this version, else a snapshot stored in the audit
+    database (e.g. posteriors learned from outcomes), else the empty registry."""
+    shipped = next((r for r in priors_candidates() if r.version == version), None)
+    if shipped is not None:
+        return shipped
+    if version is not None and version in SourceRegistry.stored_versions(db):
+        return SourceRegistry.load(db, version)
+    return SourceRegistry()
+
+
 def parse_llm_tag(tag: str) -> tuple[str, str]:
     """``provider:model@prompt`` -> (provider, model)."""
     provider, _, rest = tag.partition(":")
@@ -43,9 +54,7 @@ def parse_llm_tag(tag: str) -> tuple[str, str]:
 
 def pipeline_for(trace: AuditTrace, store: EvidenceStore, db: Database) -> AuditPipeline:
     v = trace.component_versions
-    reliability = next(
-        (r for r in priors_candidates() if r.version == v.source_priors), SourceRegistry()
-    )
+    reliability = priors_for(v.source_priors, db)
     cache = SqlLLMCache(db)
     free_text = None
     if v.llm is not None:

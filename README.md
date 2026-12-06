@@ -17,8 +17,9 @@ loans; domain logic lives in plugins.
 Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design decisions are in
 [docs/DECISIONS.md](docs/DECISIONS.md); the per-phase decision logs are
 [docs/PHASE4_DECISIONS.md](docs/PHASE4_DECISIONS.md),
-[docs/PHASE5_DECISIONS.md](docs/PHASE5_DECISIONS.md) and
-[docs/PHASE6_DECISIONS.md](docs/PHASE6_DECISIONS.md).
+[docs/PHASE5_DECISIONS.md](docs/PHASE5_DECISIONS.md),
+[docs/PHASE6_DECISIONS.md](docs/PHASE6_DECISIONS.md) and
+[docs/PHASE7_DECISIONS.md](docs/PHASE7_DECISIONS.md).
 
 ## Deliverables
 
@@ -26,9 +27,9 @@ Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design decisions are in
 |---|-------------|--------|
 | 1 | Decision engine (ALLOW / ALLOW_WITH_WARNINGS / ESCALATE_TO_HUMAN / BLOCK) | Staged pipeline runs end to end (`core/engine`). Claim verification is real (`core/verification`): every claim is SUPPORTED / CONTRADICTED / UNSUPPORTED (+ coded reason) with the layer and method used. Layer 1: field maps, tolerances, units, dates, entity aliases, recomputed derivations; Layer 2: LLM entailment with validated verbatim quotes (MockLLM until an API key exists; `AnthropicProvider` ready); Layer 3: omitted material facts block approval. Measured on 65 labelled claims ([report](docs/reports/phase3_claim_verification.md)). Policy engine (`core/policy`): YAML policy packs with five generic rule kinds (threshold, required evidence, source requirement, human approval above X, forbidden tools/sources/decisions), each rule PASS / FAIL / NOT_EVALUABLE with the claims and evidence it rests on. Conflicts (`core/conflicts`): disagreeing sources weighed by reliability, resolved only on a clear margin, else UNRESOLVED; an agent claim on the losing side blocks. Missing information: required by the pack, ranked by the blockers each item would clear ([decision log](docs/PHASE4_DECISIONS.md)). Verdict engine (`verdict_rules@1.0.0`, [decision log](docs/PHASE6_DECISIONS.md)): a violated hard rule → BLOCK (a deny that agrees with the rule is only a warning; a forbidden tool, source or decision always blocks); any other blocker (unresolved conflict, contradicted claim, omission, blocking missing info, unevaluable rule, low confidence, ...) → ESCALATE_TO_HUMAN; warnings only → ALLOW_WITH_WARNINGS; else ALLOW. Blockers, warnings and the code are recomputed by the trace |
 | 2 | Evidence graph | NetworkX graph of every audit (`core/graph`): two-level node/edge types, `supports`/`contradicts` only from auditor findings, claim lineage down to re-read raw bytes, evidence for/against; persisted to SQLite. Evidence layer: 4 format adapters with span provenance, SQLite store keeping raw content, Beta reliability priors per source type. Stance edges come from the evidence each verification rests on (quotes or the auditor's observations); omissions link to their observations; conflict edges follow the weighed sides, and policy results link to the evidence they rest on |
-| 3 | Confidence mechanism | Decomposed and **uncalibrated** (`core/contracts/confidence.py`): claim support (LLM-only support at half credit), source reliability (noisy-OR over independent evidence bases, from the priors), optional agreement over re-runs of the agent (`@audited(samples=N)`, `POST /audit/sampled`), conflict, completeness and soft-rule flags, combined as a weighted product with per-domain weights and threshold in the policy pack. Every breakdown is labelled `uncalibrated`, and the trace recomputes every component and the overall. Tests move each component one at a time ([decision log](docs/PHASE5_DECISIONS.md)). Calibration against outcomes is not built yet |
+| 3 | Confidence mechanism | Decomposed and **uncalibrated** (`core/contracts/confidence.py`): claim support (LLM-only support at half credit), source reliability (noisy-OR over independent evidence bases, from the priors), optional agreement over re-runs of the agent (`@audited(samples=N)`, `POST /audit/sampled`), conflict, completeness and soft-rule flags, combined as a weighted product with per-domain weights and threshold in the policy pack. Every breakdown is labelled `uncalibrated`, and the trace recomputes every component and the overall. Tests move each component one at a time ([decision log](docs/PHASE5_DECISIONS.md)). **Calibrated from outcomes** (`core/contracts/calibration.py`): rolling window of the last 300 judged outcomes, no model below 30 (or 5 of either label), Platt below 150, isotonic from 150, shrunk toward the base rate; the calibrated probability is attached to the `AuditedDecision` as advisory, while the gate keeps the raw score the trace recomputes ([decision log](docs/PHASE7_DECISIONS.md)) |
 | 4 | Audit trail | Every audit emits a validated `AuditTrace` (JSON Schema + Pydantic) via SDK and `POST /audit`; the trace recomputes policy evidence, forbidden-rule findings, conflict shares and resolutions, the missing-information ranking, the confidence breakdown, blockers, warnings and the verdict code, so none of them can be narrated. The trace is assembled only from per-stage artifacts stored as they are produced (hash-checked). A plain-language summary cites trace nodes; an LLM summary is kept only if every citation, the verdict code and every blocker check out, else the template is used. Stored traces and outcomes are covered by an append-only, hash-chained audit log (`python -m cli verify`, tamper-tested), and any stored audit can be replayed from its trace alone with version checks and cached LLM answers (`python -m cli replay`). The API stores and logs audits when given a repository (`GET /traces/{id}`, `GET /log/verify`) |
-| 5 | Outcome feedback | Contract defined (`Outcome`, `validate_feedback`); feedback loop not built |
+| 5 | Outcome feedback | `POST /outcome` with domain **outcome adapters** (`plugins/outcomes`: loan repayment, revealed decision); each outcome is linked to its stored audit, with predicted (raw score and the calibrated probability made *before* the outcome) next to actual. Revealed facts are checked against the auditor's per-source observations, and **source reliability** is a Beta posterior (hand-set prior + counts discounted per check) published as a new, replayable registry version. A **learning ledger** records every update with before/after and the triggering outcomes; entries recompute themselves on load and sit in the hash-chained log. A seeded longitudinal run (800 simulated loans, the credit bureau degrades at case 400) shows calibration error falling and the degrading source's reliability falling ([report](docs/reports/phase7_learning.md)). Agent reliability is not learned yet |
 | 6 | Error attribution | Contract defined (`ErrorAttribution` judging agent and auditor, party/node-kind rules); attribution logic not built |
 
 ## Quickstart
@@ -109,6 +110,18 @@ uv run python -m demos.phase6_verdict --db audit.db
 uv run python -m cli verify --db audit.db                 # add --expect-head sha256:... to catch truncation
 uv run python -m cli replay --db audit.db --all           # or TRACE_ID ...; --live-store to use the db's evidence
 uv run python -m cli verify --db audit.tampered.db        # FAILED, first bad entry: seq 4
+```
+
+Run the Phase 7 learning loop: 800 synthetic loan cases go through the real auditor one
+after another; after each decision the simulated world reveals the outcome through
+the `loan_repayment` adapter, source reliability is updated and every 10 judged outcomes
+the calibrator is refit. The credit bureau's data feed goes stale at case 400. The demo
+prints calibration error per block of 100 cases and each source's reliability before
+and after, and checks the pre-registered acceptance criteria (about 4 minutes):
+
+```bash
+uv run python -m demos.phase7_learning                        # add --db learn.db to keep it
+uv run python -m demos.phase7_learning --report docs/reports  # regenerate data, plots and report
 ```
 
 Run the API on its own (`/docs` has the OpenAPI UI):
@@ -194,7 +207,7 @@ print(trace.verdict.code, [b.key for b in trace.verdict.blockers], trace.summary
 ## Testing
 
 ```bash
-uv run pytest                                   # every test (make test)
+uv run pytest                                   # every test but the slow ones (make test)
 uv run pytest --cov --cov-report=term-missing   # with line+branch coverage (make coverage)
 ```
 
@@ -204,7 +217,9 @@ uv run pytest --cov --cov-report=term-missing   # with line+branch coverage (mak
 - The committed JSON Schemas are checked against the models (drift test), and the
   examples are validated against both the models and the schemas.
 - The committed eval report is regenerated by a test and must match exactly, so its
-  numbers can't be edited by hand.
+  numbers can't be edited by hand. The Phase 7 longitudinal report is regenerated the
+  same way by a slow test (`uv run pytest -m slow`, about 4 minutes; CI runs it as a
+  separate step, the default run skips it).
 
 ## Layout
 
@@ -213,6 +228,7 @@ core/conflicts/     conflicting evidence across sources, weighed by source relia
 core/contracts/     Pydantic v2 data contracts (domain-agnostic)
 core/engine/        auditor pipeline: context, stages, per-stage artifact store, in-memory evidence store
 core/evidence/      adapter protocol, span checks, SQLite evidence store, source reliability
+core/feedback/      outcome adapters, source checks, Beta reliability updates, calibration refits, learning ledger
 core/explain/       plain-language summary: template and LLM summarizers (cited, validated)
 core/graph/         evidence graph: build, lineage and for/against queries, rendering, persistence
 core/ledger/        append-only, hash-chained audit log and its verifier
@@ -220,14 +236,14 @@ core/policy/        policy packs, rule evaluation, missing information and its r
 core/replay/        replay an audit from its trace and compare
 core/storage/       the SQLite database (SQLAlchemy Core tables)
 core/verification/  claim verification: packs, matchers, observations, verifier, omissions, LLM layer
-plugins/            format adapters, policy packs, source priors and verification packs (YAML), LLM providers
+plugins/            format adapters, outcome adapters, policy packs, source priors and verification packs (YAML), LLM providers
 sdk/                agent-side @audited decorator + transports; imports only core.contracts
-api/                FastAPI service: POST /audit, POST /audit/sampled, GET /health (+ /traces, /log/verify)
+api/                FastAPI service: POST /audit, POST /audit/sampled, GET /health (+ /traces, /log/verify, POST /outcome, /learning/*)
 cli/                python -m cli verify / replay over an audit database
-demos/              mock agent and end-to-end demo scripts (phase1_skeleton ... phase6_verdict)
+demos/              mock agent and end-to-end demo scripts (phase1_skeleton ... phase7_learning)
 evals/              labelled eval sets and runners (claim_verification)
-simulator/          synthetic world with hidden ground truth (later)
+simulator/          synthetic loan world with hidden ground truth and a source that degrades
 frontend/           trace and evidence-graph viewer (later)
 docs/               architecture, ADRs, JSON Schemas, examples
-tests/              contracts, engine, evidence, verification, conflicts, policy, explain, ledger, replay, evals, graph, plugins, storage, sdk, api, cli, demos, layout
+tests/              contracts, engine, evidence, verification, conflicts, policy, explain, ledger, replay, feedback, simulator, evals, graph, plugins, storage, sdk, api, cli, demos, layout
 ```
