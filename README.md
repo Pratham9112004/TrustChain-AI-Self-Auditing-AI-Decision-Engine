@@ -7,23 +7,27 @@ built while the verdict is computed:
 
 **evidence used → reasoning path → uncertainty → conflicting evidence → policy constraints → decision → outcome**
 
-The auditor returns one of three verdicts: `APPROVE`, `DENY` or `ESCALATE_TO_HUMAN`.
+The agent proposes an action (`approve`, `deny` or `escalate_to_human`); the auditor
+rules on whether it may run: `ALLOW`, `ALLOW_WITH_WARNINGS`, `ESCALATE_TO_HUMAN` or
+`BLOCK` (only an action that violates a hard rule is blocked). Every verdict carries a
+plain-language summary whose sentences cite the trace's nodes, checked by code.
 The demo domain is loan underwriting on **synthetic** data. The core doesn't know about
 loans; domain logic lives in plugins.
 
 Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design decisions are in
 [docs/DECISIONS.md](docs/DECISIONS.md); the per-phase decision logs are
-[docs/PHASE4_DECISIONS.md](docs/PHASE4_DECISIONS.md) and
-[docs/PHASE5_DECISIONS.md](docs/PHASE5_DECISIONS.md).
+[docs/PHASE4_DECISIONS.md](docs/PHASE4_DECISIONS.md),
+[docs/PHASE5_DECISIONS.md](docs/PHASE5_DECISIONS.md) and
+[docs/PHASE6_DECISIONS.md](docs/PHASE6_DECISIONS.md).
 
 ## Deliverables
 
 | # | Deliverable | Status |
 |---|-------------|--------|
-| 1 | Decision engine (APPROVE / DENY / ESCALATE_TO_HUMAN) | Staged pipeline runs end to end (`core/engine`). Claim verification is real (`core/verification`): every claim is SUPPORTED / CONTRADICTED / UNSUPPORTED (+ coded reason) with the layer and method used. Layer 1: field maps, tolerances, units, dates, entity aliases, recomputed derivations; Layer 2: LLM entailment with validated verbatim quotes (MockLLM until an API key exists; `AnthropicProvider` ready); Layer 3: omitted material facts block approval. Measured on 65 labelled claims ([report](docs/reports/phase3_claim_verification.md)). Policy engine (`core/policy`): YAML policy packs with five generic rule kinds (threshold, required evidence, source requirement, human approval above X, forbidden tools/sources/decisions), each rule PASS / FAIL / NOT_EVALUABLE with the claims and evidence it rests on. Conflicts (`core/conflicts`): disagreeing sources weighed by reliability, resolved only on a clear margin, else UNRESOLVED; an agent claim on the losing side blocks. Missing information: required by the pack, ranked by the blockers each item would clear ([decision log](docs/PHASE4_DECISIONS.md)). Decide stage is still the stub rule (any blocker, including low confidence → ESCALATE; otherwise the agent's decision), so verdicts can now be APPROVE |
+| 1 | Decision engine (ALLOW / ALLOW_WITH_WARNINGS / ESCALATE_TO_HUMAN / BLOCK) | Staged pipeline runs end to end (`core/engine`). Claim verification is real (`core/verification`): every claim is SUPPORTED / CONTRADICTED / UNSUPPORTED (+ coded reason) with the layer and method used. Layer 1: field maps, tolerances, units, dates, entity aliases, recomputed derivations; Layer 2: LLM entailment with validated verbatim quotes (MockLLM until an API key exists; `AnthropicProvider` ready); Layer 3: omitted material facts block approval. Measured on 65 labelled claims ([report](docs/reports/phase3_claim_verification.md)). Policy engine (`core/policy`): YAML policy packs with five generic rule kinds (threshold, required evidence, source requirement, human approval above X, forbidden tools/sources/decisions), each rule PASS / FAIL / NOT_EVALUABLE with the claims and evidence it rests on. Conflicts (`core/conflicts`): disagreeing sources weighed by reliability, resolved only on a clear margin, else UNRESOLVED; an agent claim on the losing side blocks. Missing information: required by the pack, ranked by the blockers each item would clear ([decision log](docs/PHASE4_DECISIONS.md)). Verdict engine (`verdict_rules@1.0.0`, [decision log](docs/PHASE6_DECISIONS.md)): a violated hard rule → BLOCK (a deny that agrees with the rule is only a warning; a forbidden tool, source or decision always blocks); any other blocker (unresolved conflict, contradicted claim, omission, blocking missing info, unevaluable rule, low confidence, ...) → ESCALATE_TO_HUMAN; warnings only → ALLOW_WITH_WARNINGS; else ALLOW. Blockers, warnings and the code are recomputed by the trace |
 | 2 | Evidence graph | NetworkX graph of every audit (`core/graph`): two-level node/edge types, `supports`/`contradicts` only from auditor findings, claim lineage down to re-read raw bytes, evidence for/against; persisted to SQLite. Evidence layer: 4 format adapters with span provenance, SQLite store keeping raw content, Beta reliability priors per source type. Stance edges come from the evidence each verification rests on (quotes or the auditor's observations); omissions link to their observations; conflict edges follow the weighed sides, and policy results link to the evidence they rest on |
 | 3 | Confidence mechanism | Decomposed and **uncalibrated** (`core/contracts/confidence.py`): claim support (LLM-only support at half credit), source reliability (noisy-OR over independent evidence bases, from the priors), optional agreement over re-runs of the agent (`@audited(samples=N)`, `POST /audit/sampled`), conflict, completeness and soft-rule flags, combined as a weighted product with per-domain weights and threshold in the policy pack. Every breakdown is labelled `uncalibrated`, and the trace recomputes every component and the overall. Tests move each component one at a time ([decision log](docs/PHASE5_DECISIONS.md)). Calibration against outcomes is not built yet |
-| 4 | Audit trail | Every audit emits a validated `AuditTrace` (JSON Schema + Pydantic) via SDK and `POST /audit`; the trace recomputes policy evidence, forbidden-rule findings, conflict shares and resolutions, the missing-information ranking and the confidence breakdown, so none of them can be narrated; `GraphRepository` stores traces in SQLite and re-validates them on load (the API does not persist yet) |
+| 4 | Audit trail | Every audit emits a validated `AuditTrace` (JSON Schema + Pydantic) via SDK and `POST /audit`; the trace recomputes policy evidence, forbidden-rule findings, conflict shares and resolutions, the missing-information ranking, the confidence breakdown, blockers, warnings and the verdict code, so none of them can be narrated. The trace is assembled only from per-stage artifacts stored as they are produced (hash-checked). A plain-language summary cites trace nodes; an LLM summary is kept only if every citation, the verdict code and every blocker check out, else the template is used. Stored traces and outcomes are covered by an append-only, hash-chained audit log (`python -m cli verify`, tamper-tested), and any stored audit can be replayed from its trace alone with version checks and cached LLM answers (`python -m cli replay`). The API stores and logs audits when given a repository (`GET /traces/{id}`, `GET /log/verify`) |
 | 5 | Outcome feedback | Contract defined (`Outcome`, `validate_feedback`); feedback loop not built |
 | 6 | Error attribution | Contract defined (`ErrorAttribution` judging agent and auditor, party/node-kind rules); attribution logic not built |
 
@@ -94,6 +98,19 @@ component each change lowers. Every score is labelled uncalibrated:
 uv run python -m demos.phase5_confidence
 ```
 
+Run the Phase 6 verdict and audit trail: five loan proposals reach all four verdicts
+(ALLOW, ALLOW_WITH_WARNINGS, ESCALATE_TO_HUMAN, BLOCK, and a denial that agrees with a hard
+limit but is still blocked for a forbidden tool), each with its cited summary. Every
+audit is stored and logged; the log verifies, every audit replays identically, and an
+edited trace on a copy of the database fails verification at its entry:
+
+```bash
+uv run python -m demos.phase6_verdict --db audit.db
+uv run python -m cli verify --db audit.db                 # add --expect-head sha256:... to catch truncation
+uv run python -m cli replay --db audit.db --all           # or TRACE_ID ...; --live-store to use the db's evidence
+uv run python -m cli verify --db audit.tampered.db        # FAILED, first bad entry: seq 4
+```
+
 Run the API on its own (`/docs` has the OpenAPI UI):
 
 ```bash
@@ -120,7 +137,8 @@ def my_agent(case_id: str) -> DecisionProposal:
 
 
 result = my_agent("EXP-0001")  # an AuditedDecision, never the raw proposal
-print(result.decision, result.requires_human, [b.code for b in result.verdict.blockers])
+print(result.verdict, result.may_execute, [b.code for b in result.trace.verdict.blockers])
+print(result.trace.summary.text)
 ```
 
 Ingest a document, audit a proposal that cites it, and trace a claim back to the raw text:
@@ -170,7 +188,7 @@ from pathlib import Path
 from core.contracts import AuditTrace
 
 trace = AuditTrace.model_validate_json(Path("docs/examples/audit_trace.example.json").read_text())
-print(trace.verdict.decision, [b.key for b in trace.verdict.blockers])
+print(trace.verdict.code, [b.key for b in trace.verdict.blockers], trace.summary.text)
 ```
 
 ## Testing
@@ -193,19 +211,23 @@ uv run pytest --cov --cov-report=term-missing   # with line+branch coverage (mak
 ```
 core/conflicts/     conflicting evidence across sources, weighed by source reliability
 core/contracts/     Pydantic v2 data contracts (domain-agnostic)
-core/engine/        auditor pipeline: context, stages, in-memory evidence store
+core/engine/        auditor pipeline: context, stages, per-stage artifact store, in-memory evidence store
 core/evidence/      adapter protocol, span checks, SQLite evidence store, source reliability
+core/explain/       plain-language summary: template and LLM summarizers (cited, validated)
 core/graph/         evidence graph: build, lineage and for/against queries, rendering, persistence
+core/ledger/        append-only, hash-chained audit log and its verifier
 core/policy/        policy packs, rule evaluation, missing information and its ranking
+core/replay/        replay an audit from its trace and compare
 core/storage/       the SQLite database (SQLAlchemy Core tables)
 core/verification/  claim verification: packs, matchers, observations, verifier, omissions, LLM layer
 plugins/            format adapters, policy packs, source priors and verification packs (YAML), LLM providers
 sdk/                agent-side @audited decorator + transports; imports only core.contracts
-api/                FastAPI service: POST /audit, POST /audit/sampled, GET /health
-demos/              mock agent and end-to-end demo scripts (phase1_skeleton ... phase5_confidence)
+api/                FastAPI service: POST /audit, POST /audit/sampled, GET /health (+ /traces, /log/verify)
+cli/                python -m cli verify / replay over an audit database
+demos/              mock agent and end-to-end demo scripts (phase1_skeleton ... phase6_verdict)
 evals/              labelled eval sets and runners (claim_verification)
 simulator/          synthetic world with hidden ground truth (later)
 frontend/           trace and evidence-graph viewer (later)
 docs/               architecture, ADRs, JSON Schemas, examples
-tests/              contracts, engine, evidence, verification, conflicts, policy, evals, graph, plugins, storage, sdk, api, demos, layout
+tests/              contracts, engine, evidence, verification, conflicts, policy, explain, ledger, replay, evals, graph, plugins, storage, sdk, api, cli, demos, layout
 ```

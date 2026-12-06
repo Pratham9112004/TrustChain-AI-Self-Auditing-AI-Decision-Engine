@@ -68,14 +68,17 @@ def audit_over_rest(url: str) -> AuditedDecision:
 
 
 def summarize(label: str, result: AuditedDecision) -> str:
-    v = result.verdict
+    v = result.trace.verdict
     blockers = ", ".join(f"{b.code.value}({b.subject or '-'})" for b in v.blockers) or "none"
     lines = [
         f"== {label}",
         f"   trace      {result.trace_id}",
         f"   proposed   {v.proposed_decision.value}",
-        f"   decision   {result.decision.value}   (requires human: {result.requires_human})",
+        f"   verdict    {result.verdict.name}   (may execute: {result.may_execute}; "
+        f"requires human: {result.requires_human})",
         f"   blockers   {blockers}",
+        "   warnings   "
+        + (", ".join(f"{w.code.value}({w.subject})" for w in v.warnings) or "none"),
         "   steps      " + " -> ".join(s.kind.value for s in result.trace.steps),
     ]
     return "\n".join(lines)

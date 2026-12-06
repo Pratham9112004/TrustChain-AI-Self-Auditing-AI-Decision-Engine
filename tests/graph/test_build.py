@@ -279,3 +279,12 @@ def test_evidence_basis_ignores_unknown_claims_and_cycles():
     assert _evidence_basis("clm_missing", {}, set()) == []
     assert _evidence_basis("clm_a", {"clm_a": a}, {"ev_1"}) == ["ev_1"]  # ev_x unresolved
     assert _evidence_basis("clm_a", {"clm_a": a}, {"ev_1"}, frozenset({"clm_a"})) == []
+
+
+def test_warnings_are_structural_edges_from_the_verdict():
+    trace = example_trace()
+    assert trace.verdict.warnings, "the example carries a warning"
+    g = build_graph(trace)
+    for w in trace.verdict.warnings:
+        edge = g.edges[trace.verdict.id, w.subject, EdgeRelation.WARNED_BY.value]
+        assert edge["edge_type"] == "structural"

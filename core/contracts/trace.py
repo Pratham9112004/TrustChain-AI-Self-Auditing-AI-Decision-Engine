@@ -20,19 +20,22 @@ only by ID (ADR-004). On construction the trace checks that:
    unblock, the order) is recomputed from the findings and the verdict;
 8. every auditor finding is produced by exactly one audit step, the steps form an
    ordered DAG, and a single final DECIDE step outputs the verdict;
-9. the verdict's blockers equal the blockers recomputed from the graph, so the
-   verdict's safety rules (see ``verdict.py``) apply to the real findings;
+9. the verdict's blockers and warnings equal the ones recomputed from the graph, so
+   the verdict code (see ``verdict.py``) follows from the real findings;
 10. the confidence breakdown is the one its method computes from the trace itself:
-    every component, weight and ref, and the overall value (ADR-029).
+    every component, weight and ref, and the overall value (ADR-029);
+11. the plain-language summary, if present, cites only nodes of this trace, cites the
+    verdict and every blocker subject, and names the verdict code (ADR-034).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator, Mapping
 from enum import StrEnum
-from typing import Literal, NamedTuple
+from typing import Annotated, Literal, NamedTuple
 
-from pydantic import AwareDatetime, BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, model_validator
 
 from core.contracts.assessment import Prediction
 from core.contracts.common import SCHEMA_VERSION, ContentHash, Contract, NonEmptyText, Version
@@ -72,7 +75,16 @@ from core.contracts.policy import (
     RuleKind,
 )
 from core.contracts.proposal import DecisionProposal
-from core.contracts.verdict import Blocker, BlockerCode, Verdict, compute_blockers
+from core.contracts.summary import AuditSummary, SummaryFallback
+from core.contracts.verdict import (
+    Blocker,
+    BlockerCode,
+    Verdict,
+    VerdictCode,
+    VerdictWarning,
+    compute_blockers,
+    compute_warnings,
+)
 
 
 class StepKind(StrEnum):
@@ -115,6 +127,13 @@ class ComponentVersions(Contract):
     extractor: Version | None = None
     risk_model: Version | None = None
     llm: str | None = Field(default=None, description="Model id + prompt version, if used.")
+    summarizer: Annotated[str, StringConstraints(pattern=r"^\S{1,256}$")] | None = Field(
+        default=None,
+        description=(
+            "Who writes the plain-language summary: name@version, plus model, prompt "
+            "version and fallback template for an LLM summarizer."
+        ),
+    )
 
 
 class RunInfo(Contract):
@@ -159,6 +178,7 @@ class EdgeRelation(StrEnum):
     STEP_OUTPUT = "step_output"  # step -> any node
     JUDGES = "judges"  # verdict -> proposal
     BLOCKED_BY = "blocked_by"  # verdict -> blocker subject node
+    WARNED_BY = "warned_by"  # verdict -> warning subject node
     WEIGHED = "weighed"  # verdict -> node a confidence component refers to
 
 
@@ -233,6 +253,46 @@ _NODE_BLOCKERS = frozenset(BlockerCode) - {
 }
 
 
+#: A verdict code written as a whole word (``ALLOW`` doesn't match inside ``ALLOW_WITH_...``).
+_VERDICT_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(" + "|".join(c.name for c in VerdictCode) + r")(?![A-Za-z0-9_])"
+)
+
+
+def summary_problems(
+    summary: AuditSummary, trace: AuditTrace, nodes: Mapping[str, BaseModel] | None = None
+) -> list[tuple[SummaryFallback, str]]:
+    """What is wrong with ``summary`` as an account of ``trace`` (principle 9), coded.
+
+    Shared by the trace's own check and by the LLM summarizer, which rejects an answer
+    with any problem here (recording the first code) before it can reach a trace.
+    """
+    nodes = trace.nodes() if nodes is None else nodes
+    out = [
+        (SummaryFallback.UNKNOWN_CITATION, f"summary cites {x}, which is not a node of this trace")
+        for x in summary.cited_ids
+        if x not in nodes
+    ]
+    missing = sorted(trace.required_summary_citations() - set(summary.cited_ids))
+    if missing:
+        out.append(
+            (
+                SummaryFallback.MISSING_REQUIRED_CITATION,
+                f"summary must cite the verdict and every blocker subject; missing {missing}",
+            )
+        )
+    named = set(_VERDICT_TOKEN_RE.findall(summary.text))
+    if named != {trace.verdict.code.name}:
+        out.append(
+            (
+                SummaryFallback.WRONG_VERDICT,
+                f"summary must name the verdict {trace.verdict.code.name} and no other code; "
+                f"names {sorted(named)}",
+            )
+        )
+    return out
+
+
 class AuditTrace(Contract):
     schema_version: Literal["1.0"] = Field(
         description=f"Contract version (currently {SCHEMA_VERSION}); required in stored traces."
@@ -270,6 +330,13 @@ class AuditTrace(Contract):
     )
     steps: tuple[AuditStep, ...] = Field(min_length=1)
     verdict: Verdict
+    summary: AuditSummary | None = Field(
+        default=None,
+        description=(
+            "Plain-language account of the audit; it explains, never decides. Every audit "
+            "the engine returns has one (AuditedDecision requires it)."
+        ),
+    )
 
     # ------------------------------------------------------------------ graph views
 
@@ -351,6 +418,7 @@ class AuditTrace(Contract):
             for b in vd.blockers
             if b.code in _NODE_BLOCKERS and b.subject is not None
         ]
+        edges += [Edge(vd.id, w.subject, r.WARNED_BY) for w in vd.warnings]
         edges += [Edge(vd.id, x, r.CITES) for x in vd.rationale.cited_ids]
         for comp in vd.confidence.components:
             edges += [Edge(vd.id, x, r.WEIGHED) for x in comp.refs]
@@ -371,6 +439,7 @@ class AuditTrace(Contract):
     def compute_blockers(self) -> tuple[Blocker, ...]:
         """Reasons the proposal cannot be approved, derived from the graph alone."""
         return compute_blockers(
+            proposed_decision=self.proposal.proposed_decision,
             policy_results=self.policy_results,
             conflicts=self.conflicts,
             missing_info=self.missing_info,
@@ -379,6 +448,22 @@ class AuditTrace(Contract):
             unresolved_refs=self.unresolved_refs,
             confidence=self.verdict.confidence,
         )
+
+    def compute_warnings(self) -> tuple[VerdictWarning, ...]:
+        """Findings an allowed action must carry, derived from the graph alone."""
+        return compute_warnings(
+            proposed_decision=self.proposal.proposed_decision,
+            policy_results=self.policy_results,
+            conflicts=self.conflicts,
+            missing_info=self.missing_info,
+            verifications=self.verifications,
+        )
+
+    def required_summary_citations(self) -> frozenset[str]:
+        """Nodes every summary must cite: the verdict and each blocker subject node."""
+        vd = self.verdict
+        subjects = {b.subject for b in vd.blockers if b.code in _NODE_BLOCKERS and b.subject}
+        return frozenset({vd.id, *subjects})
 
     def replay_view(self) -> dict:
         """The trace minus run metadata: two replays of one case must compare equal here."""
@@ -433,6 +518,7 @@ class AuditTrace(Contract):
         errors += self._step_errors(nodes)
         errors += self._verdict_errors()
         errors += self._confidence_errors()
+        errors += self._summary_errors(nodes)
         return errors
 
     def _reference_errors(self, nodes: dict[str, BaseModel]) -> list[str]:
@@ -694,7 +780,16 @@ class AuditTrace(Contract):
         errors += [
             f"verdict lists unfounded blocker {k}" for k in sorted(actual - expected, key=str)
         ]
+        want = {w.key for w in self.compute_warnings()}
+        got = {w.key for w in vd.warnings}
+        errors += [f"verdict misses warning {k}" for k in sorted(want - got)]
+        errors += [f"verdict lists unfounded warning {k}" for k in sorted(got - want)]
         return errors
+
+    def _summary_errors(self, nodes: dict[str, BaseModel]) -> list[str]:
+        if self.summary is None:
+            return []
+        return [msg for _, msg in summary_problems(self.summary, self, nodes)]
 
     def _confidence_errors(self) -> list[str]:
         conf = self.verdict.confidence

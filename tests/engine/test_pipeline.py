@@ -7,7 +7,7 @@ from typing import ClassVar
 import pytest
 from pydantic import ValidationError
 
-from core.contracts import AuditTrace, Decision, StepKind
+from core.contracts import AuditTrace, StepKind, VerdictCode
 from core.engine import (
     AuditPipeline,
     PipelineConfigError,
@@ -21,8 +21,8 @@ from core.engine.stages import (
     ClaimVerifier,
     EvidenceConfidence,
     ReferenceResolver,
-    StubDecider,
     TraceAssembler,
+    VerdictEngine,
     default_stages,
 )
 from core.evidence.reliability import SourceRegistry
@@ -63,7 +63,7 @@ def test_default_pipeline_produces_a_valid_escalation():
     result = pipeline().audit(mixed_proposal())
     t = result.trace
     assert isinstance(t, AuditTrace)  # built => every integrity check passed
-    assert result.decision is Decision.ESCALATE_TO_HUMAN
+    assert result.verdict is VerdictCode.ESCALATE_TO_HUMAN
     assert result.requires_human
     assert {b.key for b in t.verdict.blockers} == {
         ("unresolved_reference", "ev_nope"),
@@ -78,7 +78,7 @@ def test_steps_follow_the_fixed_order_and_decide_is_last():
     steps = pipeline().audit(mixed_proposal()).trace.steps
     assert [s.kind for s in steps] == STAGE_ORDER
     assert [s.order for s in steps] == list(range(1, len(STAGE_ORDER) + 1))
-    assert steps[-1].outputs == (pipeline().audit(mixed_proposal()).verdict.id,)
+    assert steps[-1].outputs == (pipeline().audit(mixed_proposal()).trace.verdict.id,)
 
 
 def test_step_outputs_are_exactly_what_each_stage_produced():
@@ -93,7 +93,7 @@ def test_step_outputs_are_exactly_what_each_stage_produced():
 def test_a_proposal_without_claims_or_evidence_still_gets_a_trace():
     result = pipeline().audit(proposal())
     assert result.trace.verifications == ()
-    assert result.decision is Decision.ESCALATE_TO_HUMAN
+    assert result.verdict is VerdictCode.ESCALATE_TO_HUMAN
 
 
 def test_policy_rules_are_snapshotted_and_cited_rules_resolve():
@@ -115,7 +115,7 @@ def test_a_rule_on_an_unestablished_field_escalates_and_leaves_a_missing_item():
     assert pr.status.value == "not_evaluable"
     assert (mi.field, mi.reason.value, mi.required_by) == ("x.amount", "absent", ("rule_max_x",))
     keys = {b.key for b in t.verdict.blockers}
-    assert {("policy_escalate", pr.id), ("blocking_missing_info", mi.id)} <= keys
+    assert {("policy_not_evaluable", pr.id), ("blocking_missing_info", mi.id)} <= keys
 
 
 # ---------------------------------------------------------------------- replay
@@ -191,7 +191,7 @@ class Stage:
 
 
 def decide():
-    return StubDecider()
+    return VerdictEngine()
 
 
 def trace():

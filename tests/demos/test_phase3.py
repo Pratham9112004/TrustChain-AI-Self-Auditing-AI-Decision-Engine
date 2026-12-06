@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.contracts import Decision, VerificationLayer
+from core.contracts import VerdictCode, VerificationLayer
 from demos import phase3_verification as demo
 
 
@@ -34,7 +34,7 @@ def test_the_methods_cover_every_layer(result):
 def test_the_omission_and_the_contradiction_block_approval(result):
     codes = {b.code.value for b in result.trace.verdict.blockers}
     assert {"claim_contradicted", "material_omission"} <= codes
-    assert result.decision is Decision.ESCALATE_TO_HUMAN
+    assert result.verdict is VerdictCode.ESCALATE_TO_HUMAN
 
 
 def test_mismatches_are_reported(result):

@@ -64,6 +64,7 @@ def test_a_tampered_trace_row_fails_to_load(db):
     repo.save(trace)
     forged = trace.model_dump_json().replace('"approve"', '"deny"', 1)
     with db.engine.begin() as conn:
+        conn.exec_driver_sql("DROP TRIGGER traces_no_update")  # an attacker with file access
         conn.execute(update(t.traces).values(json=forged))
     with pytest.raises(ValidationError):
         repo.load_trace(trace.trace_id)

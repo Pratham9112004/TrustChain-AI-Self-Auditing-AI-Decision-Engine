@@ -53,6 +53,57 @@
       "title": "AuditStep",
       "type": "object"
     },
+    "AuditSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "cited_ids": {
+          "items": {
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Cited Ids",
+          "type": "array"
+        },
+        "generator": {
+          "description": "'template' or 'llm:<model-id>'.",
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Generator",
+          "type": "string"
+        },
+        "generator_version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Generator Version",
+          "type": "string"
+        },
+        "fallback_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SummaryFallback"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set when an LLM summary was rejected and the template was used instead."
+        }
+      },
+      "required": [
+        "text",
+        "cited_ids",
+        "generator",
+        "generator_version"
+      ],
+      "title": "AuditSummary",
+      "type": "object"
+    },
     "AuditTrace": {
       "additionalProperties": false,
       "properties": {
@@ -233,6 +284,18 @@
         },
         "verdict": {
           "$ref": "#/$defs/Verdict"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AuditSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Plain-language account of the audit; it explains, never decides. Every audit the engine returns has one (AuditedDecision requires it)."
         }
       },
       "required": [
@@ -251,7 +314,7 @@
     },
     "Blocker": {
       "additionalProperties": false,
-      "description": "One reason the proposal cannot be approved as-is.",
+      "description": "One reason the proposed action cannot simply run.",
       "properties": {
         "code": {
           "$ref": "#/$defs/BlockerCode"
@@ -281,6 +344,7 @@
       "enum": [
         "policy_deny",
         "policy_escalate",
+        "policy_not_evaluable",
         "unresolved_conflict",
         "claim_outweighed",
         "blocking_missing_info",
@@ -615,6 +679,20 @@
           "default": null,
           "description": "Model id + prompt version, if used.",
           "title": "Llm"
+        },
+        "summarizer": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,256}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Who writes the plain-language summary: name@version, plus model, prompt version and fallback template for an LLM summarizer.",
+          "title": "Summarizer"
         }
       },
       "required": [
@@ -2085,6 +2163,19 @@
       "title": "StepKind",
       "type": "string"
     },
+    "SummaryFallback": {
+      "description": "Why an LLM-written summary was rejected and the template used instead.",
+      "enum": [
+        "llm_abstained",
+        "llm_malformed_response",
+        "unknown_citation",
+        "uncited_sentence",
+        "missing_required_citation",
+        "wrong_verdict"
+      ],
+      "title": "SummaryFallback",
+      "type": "string"
+    },
     "Task": {
       "additionalProperties": false,
       "description": "What the agent was asked to decide.",
@@ -2355,10 +2446,11 @@
         },
         "proposed_decision": {
           "$ref": "#/$defs/Decision",
-          "description": "Copied from the proposal for consumers."
+          "description": "The action the agent proposed, copied from the proposal."
         },
-        "decision": {
-          "$ref": "#/$defs/Decision"
+        "code": {
+          "$ref": "#/$defs/VerdictCode",
+          "description": "The ruling; always decide_verdict(blockers, warnings)."
         },
         "blockers": {
           "default": [],
@@ -2366,6 +2458,14 @@
             "$ref": "#/$defs/Blocker"
           },
           "title": "Blockers",
+          "type": "array"
+        },
+        "warnings": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/VerdictWarning"
+          },
+          "title": "Warnings",
           "type": "array"
         },
         "confidence": {
@@ -2379,11 +2479,42 @@
         "id",
         "proposal_id",
         "proposed_decision",
-        "decision",
+        "code",
         "confidence",
         "rationale"
       ],
       "title": "Verdict",
+      "type": "object"
+    },
+    "VerdictCode": {
+      "description": "The auditor's ruling on the proposed action, from most to least permissive.",
+      "enum": [
+        "allow",
+        "allow_with_warnings",
+        "escalate_to_human",
+        "block"
+      ],
+      "title": "VerdictCode",
+      "type": "string"
+    },
+    "VerdictWarning": {
+      "additionalProperties": false,
+      "description": "One finding the action carries with it when it is allowed.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/WarningCode"
+        },
+        "subject": {
+          "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Subject",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "subject"
+      ],
+      "title": "VerdictWarning",
       "type": "object"
     },
     "VerificationLayer": {
@@ -2402,6 +2533,19 @@
       ],
       "title": "VerificationStatus",
       "type": "string"
+    },
+    "WarningCode": {
+      "description": "Findings that don't stop the action but must travel with it.",
+      "enum": [
+        "policy_flag",
+        "policy_deny_agreed",
+        "claim_unsupported",
+        "llm_only_support",
+        "degrading_missing_info",
+        "conflict_resolved"
+      ],
+      "title": "WarningCode",
+      "type": "string"
     }
   },
   "additionalProperties": false,
@@ -2412,9 +2556,18 @@
       "title": "Trace Id",
       "type": "string"
     },
-    "decision": {
+    "verdict": {
+      "$ref": "#/$defs/VerdictCode",
+      "description": "The auditor's ruling (trace.verdict.code)."
+    },
+    "proposed_decision": {
       "$ref": "#/$defs/Decision",
-      "description": "The auditor's final decision (trace.verdict)."
+      "description": "The action the agent proposed."
+    },
+    "may_execute": {
+      "description": "True for ALLOW and ALLOW_WITH_WARNINGS: the proposed action may run.",
+      "title": "May Execute",
+      "type": "boolean"
     },
     "trace": {
       "$ref": "#/$defs/AuditTrace"
@@ -2422,7 +2575,9 @@
   },
   "required": [
     "trace_id",
-    "decision",
+    "verdict",
+    "proposed_decision",
+    "may_execute",
     "trace"
   ],
   "title": "AuditedDecision",

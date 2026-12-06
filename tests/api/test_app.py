@@ -43,7 +43,7 @@ def test_audit_returns_an_audited_decision_for_an_escalation(client):
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/json"
     result = AuditedDecision.model_validate_json(r.content)
-    assert result.decision.value == "escalate_to_human"
+    assert result.verdict.value == "escalate_to_human"
     assert result.trace.unresolved_refs == ("ev_nope",)
     schema = json.loads((SCHEMAS / "audited_decision.schema.json").read_text(encoding="utf-8"))
     jsonschema.validate(r.json(), schema, cls=jsonschema.Draft202012Validator)
@@ -180,7 +180,7 @@ def test_sampled_audit_matches_the_engine(client):
     assert r.status_code == 200
     result = AuditedDecision.model_validate_json(r.content)
     assert result.trace.replay_view() == pipeline().audit(p, samples).trace.replay_view()
-    names = [c.name for c in result.verdict.confidence.components]
+    names = [c.name for c in result.trace.verdict.confidence.components]
     assert "agreement" in names
 
 
@@ -201,3 +201,55 @@ def test_a_sampled_request_needs_samples(client):
 def test_openapi_documents_the_sampled_endpoint(client):
     spec = client.get("/openapi.json").json()
     assert "AuditRequest" in json.dumps(spec["paths"]["/audit/sampled"])
+
+
+# ---------------------------------------------------------------- with storage (ADR-035)
+
+
+@pytest.fixture
+def stored_client():
+    from core.graph import GraphRepository
+    from core.storage import Database
+
+    with Database() as db:
+        repo = GraphRepository(db)
+        with TestClient(create_app(pipeline(), repository=repo)) as c:
+            yield c, repo
+
+
+def test_every_audit_is_stored_and_logged_before_the_response(stored_client):
+    c, repo = stored_client
+    r = c.post("/audit", json=body(proposal([claim("clm_x", "ev_1")], cites=("ev_1",))))
+    assert r.status_code == 200
+    trace_id = r.json()["trace_id"]
+    assert repo.trace_ids() == (trace_id,) and len(repo.log) == 1
+    got = c.get(f"/traces/{trace_id}")
+    assert got.status_code == 200 and got.json() == r.json()["trace"]
+    v = c.get("/log/verify").json()
+    assert v["ok"] and v["entries"] == 1 and v["head"] == repo.log.head()
+
+
+def test_an_unknown_trace_is_404(stored_client):
+    c, _ = stored_client
+    assert c.get("/traces/trc_0000000000000000").status_code == 404
+
+
+def test_a_tampered_trace_is_500_and_fails_verification(stored_client, caplog):
+    from sqlalchemy import update
+
+    from core.storage import schema as t
+
+    c, repo = stored_client
+    trace_id = c.post("/audit", json=body(proposal())).json()["trace_id"]
+    with repo.database.engine.begin() as conn:
+        conn.exec_driver_sql("DROP TRIGGER traces_no_update")
+        text = repo.load_trace(trace_id).model_dump_json()
+        conn.execute(update(t.traces).values(json=text.replace('"approve"', '"deny"', 1)))
+    with caplog.at_level(logging.ERROR, logger="api.app"):
+        assert c.get(f"/traces/{trace_id}").status_code == 500
+    v = c.get("/log/verify").json()
+    assert not v["ok"] and v["first_bad_seq"] == 1
+
+
+def test_without_storage_there_are_no_trace_or_log_routes(client):
+    assert client.get("/log/verify").status_code == 404

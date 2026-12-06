@@ -1,8 +1,8 @@
 """Audit stages, in pipeline order.
 
-Real: reference resolution (with the case-file sweep), observation, claim verification,
+Reference resolution (with the case-file sweep), observation, claim verification,
 omission detection, conflict detection, policy evaluation, missing information,
-confidence. Still a stub: decide.
+confidence, the verdict, and the trace assembler (which also writes the summary).
 """
 
 from __future__ import annotations
@@ -17,8 +17,9 @@ from core.engine.stages.observe import Observer
 from core.engine.stages.omissions import OmissionDetector
 from core.engine.stages.policy import PolicyEvaluator
 from core.engine.stages.trace import TraceAssembler
-from core.engine.stages.verdict import StubDecider
+from core.engine.stages.verdict import VerdictEngine
 from core.engine.stages.verify import ClaimVerifier
+from core.explain import Summarizer
 from core.verification.freetext import FreeTextVerifier
 
 
@@ -26,6 +27,7 @@ def default_stages(
     escalation_threshold: float = DEFAULT_ESCALATION_THRESHOLD,
     *,
     free_text: FreeTextVerifier | None = None,
+    summarizer: Summarizer | None = None,
 ) -> list[Stage]:
     """resolve -> observe -> verify -> omissions -> conflicts -> policy -> missing info
     -> confidence -> verdict -> trace."""
@@ -38,8 +40,8 @@ def default_stages(
         PolicyEvaluator(),
         CompletenessChecker(),
         EvidenceConfidence(escalation_threshold),
-        StubDecider(),
-        TraceAssembler(),
+        VerdictEngine(),
+        TraceAssembler(summarizer),
     ]
 
 
@@ -52,7 +54,7 @@ __all__ = [
     "OmissionDetector",
     "PolicyEvaluator",
     "ReferenceResolver",
-    "StubDecider",
     "TraceAssembler",
+    "VerdictEngine",
     "default_stages",
 ]

@@ -196,13 +196,13 @@ def _ingestion_summary(demo: DemoRun) -> str:
 
 
 def _audit_summary(demo: DemoRun) -> str:
-    v = demo.result.verdict
+    v = demo.result.trace.verdict
     blockers = ", ".join(f"{b.code.value}({b.subject or '-'})" for b in v.blockers) or "none"
     return "\n".join(
         [
             "== 2. Audit (default pipeline over the SQL store, no verification pack)",
             f"   trace {demo.result.trace_id}: agent proposed {v.proposed_decision.value}, "
-            f"verdict {v.decision.value}",
+            f"verdict {v.code.name}",
             f"   blockers: {blockers}",
         ]
     )

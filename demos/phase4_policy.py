@@ -323,7 +323,7 @@ def render(name: str, result: AuditedDecision) -> str:
     lines += [
         "",
         f"   -- Verdict: agent proposed {t.verdict.proposed_decision.value}, "
-        f"auditor says {t.verdict.decision.value}",
+        f"auditor says {t.verdict.code.name}",
         "   blockers: "
         + ", ".join(f"{b.code.value}({b.subject or '-'})" for b in t.verdict.blockers),
     ]

@@ -28,15 +28,18 @@ class MockLLM:
         *,
         default: str | Mapping[str, Any] = ABSTAIN,
         model: str = "mock-llm-1",
+        key_tag: str = "claim",
     ) -> None:
-        """``answers`` maps a claim ID (request tag 'claim') to a JSON object or raw text."""
+        """``answers`` maps the value of the request tag ``key_tag`` (by default the claim
+        ID; 'trace' or 'proposal' for summaries) to a JSON object or raw text."""
         self.answers = dict(answers or {})
+        self.key_tag = key_tag
         self.default = default
         self.model = model
         self.requests: list[LLMRequest] = []
 
     def complete(self, request: LLMRequest) -> LLMResponse:
         self.requests.append(request)
-        answer = self.answers.get(request.tags.get("claim", ""), self.default)
+        answer = self.answers.get(request.tags.get(self.key_tag, ""), self.default)
         text = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
         return LLMResponse(text=text, provider=self.provider, model=self.model)

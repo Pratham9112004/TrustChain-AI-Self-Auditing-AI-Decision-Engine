@@ -19,6 +19,7 @@ from core.contracts import (
     Rationale,
     ToolCall,
     UnsupportedReason,
+    VerdictCode,
     VerificationStatus,
 )
 from tests.engine.builders import (
@@ -48,7 +49,7 @@ def audit(p, store=None, rules=()) -> AuditedDecision:
 
 
 def blocker_codes(result) -> set[BlockerCode]:
-    return {b.code for b in result.verdict.blockers}
+    return {b.code for b in result.trace.verdict.blockers}
 
 
 # ---------------------------------------------------------------------- proposed decisions
@@ -59,10 +60,10 @@ def test_a_supported_proposal_with_nothing_against_it_keeps_its_decision(propose
     """One deterministically SUPPORTED claim on a source with no declared prior (0.5):
     confidence 0.5 ** 0.5 (source reliability counts half), above the 0.5 threshold."""
     result = audit(proposal([claim("clm_a", "ev_1")], decision=proposed))
-    assert result.verdict.proposed_decision is Decision(proposed)
-    assert result.decision is Decision(proposed)
-    assert result.verdict.blockers == ()
-    conf = result.verdict.confidence
+    assert result.trace.verdict.proposed_decision is Decision(proposed)
+    assert result.verdict is VerdictCode.ALLOW
+    assert result.trace.verdict.blockers == ()
+    conf = result.trace.verdict.confidence
     assert conf.overall == pytest.approx(0.5**0.5, abs=1e-6)
     assert not conf.is_probability
 
@@ -71,8 +72,8 @@ def test_a_proposal_whose_only_claim_is_unsupported_escalates_on_low_confidence(
     """An UNSUPPORTED claim blocks nothing by itself; zero claim support does."""
     result = audit(proposal([claim("clm_a")]))  # cites nothing
     assert result.trace.verifications[0].status is VerificationStatus.UNSUPPORTED
-    assert result.verdict.confidence.overall == 0.0
-    assert result.decision is Decision.ESCALATE_TO_HUMAN
+    assert result.trace.verdict.confidence.overall == 0.0
+    assert result.verdict is VerdictCode.ESCALATE_TO_HUMAN
     assert blocker_codes(result) == {BlockerCode.LOW_CONFIDENCE}
 
 
@@ -178,7 +179,7 @@ OFF_FIELD = proposal([claim("clm_a", "ev_1", field="x.other")])
         (
             "escalate",
             {
-                BlockerCode.POLICY_ESCALATE,
+                BlockerCode.POLICY_NOT_EVALUABLE,
                 BlockerCode.BLOCKING_MISSING_INFO,
                 BlockerCode.LOW_CONFIDENCE,
             },
@@ -189,14 +190,43 @@ OFF_FIELD = proposal([claim("clm_a", "ev_1", field="x.other")])
 def test_each_rule_effect_maps_to_the_right_blocker(on_missing, expected):
     result = audit(OFF_FIELD, rules=[rule(on_missing=on_missing)])
     assert blocker_codes(result) == expected
-    assert result.decision is Decision.ESCALATE_TO_HUMAN
+    assert result.verdict is VerdictCode.ESCALATE_TO_HUMAN
 
 
-def test_a_denying_rule_blocks_but_the_stub_still_escalates():
-    # A hard rule may deny when its field is missing; the stub decider escalates anyway.
+def test_a_rule_that_denies_when_its_field_is_missing_escalates_rather_than_blocks():
+    """Missing information is not a violation: nothing failed, so a person decides."""
     result = audit(OFF_FIELD, rules=[rule(on_missing="deny")])
+    assert BlockerCode.POLICY_NOT_EVALUABLE in blocker_codes(result)
+    assert BlockerCode.POLICY_DENY not in blocker_codes(result)
+    assert result.verdict is VerdictCode.ESCALATE_TO_HUMAN
+
+
+#: The case file says 500, and the rule caps x.amount at 100.
+OVER_LIMIT = (source(), evidence(content="amount: 500"))
+
+
+def test_approving_over_a_hard_limit_is_blocked():
+    result = audit(
+        proposal([claim("clm_a", "ev_1", value=500)]), store(*OVER_LIMIT), rules=[rule()]
+    )
+    assert result.trace.policy_results[0].status.value == "fail"
     assert BlockerCode.POLICY_DENY in blocker_codes(result)
-    assert result.decision is Decision.ESCALATE_TO_HUMAN
+    assert result.verdict is VerdictCode.BLOCK
+    assert not result.may_execute and not result.requires_human
+    assert "[" + result.trace.policy_results[0].id + "]" in result.trace.summary.text
+
+
+@pytest.mark.parametrize("proposed", ["deny", "escalate_to_human"])
+def test_a_proposal_that_respects_the_hard_limit_is_allowed_with_a_warning(proposed):
+    result = audit(
+        proposal([claim("clm_a", "ev_1", value=500)], decision=proposed),
+        store(*OVER_LIMIT),
+        rules=[rule()],
+    )
+    pr = result.trace.policy_results[0]
+    assert result.trace.verdict.blockers == ()
+    assert [w.key for w in result.trace.verdict.warnings] == [("policy_deny_agreed", pr.id)]
+    assert result.verdict is VerdictCode.ALLOW_WITH_WARNINGS and result.may_execute
 
 
 def test_a_failing_rule_denies_on_the_supported_value():
@@ -219,9 +249,12 @@ def test_a_large_proposal_keeps_the_verdict_rationale_bounded():
     claims = [claim(f"clm_{i}", f"ev_missing_{i}", field=f"x.f{i}") for i in range(400)]
     result = audit(proposal(claims))
     assert len(result.trace.unresolved_refs) == 400
-    assert len(result.verdict.blockers) == 401
-    assert len(result.verdict.rationale.text) < 200
-    assert "unresolved_reference x400" in result.verdict.rationale.text
+    v = result.trace.verdict
+    assert len(v.blockers) == 401 and len(v.warnings) == 400
+    assert len(v.rationale.text) < 800
+    assert "and 395 more" in v.rationale.text
+    assert len(v.rationale.cited_ids) == 5  # the five unsupported claims it lists
+    assert "and 392 more" in result.trace.summary.text
 
 
 def test_one_pipeline_audits_many_proposals_without_state_leaking():

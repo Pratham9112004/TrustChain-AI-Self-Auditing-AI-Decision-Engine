@@ -12,12 +12,12 @@ from core.contracts import (
     BlockerCode,
     ConfidenceBreakdown,
     ConfidenceComponent,
-    Decision,
     PolicyStatus,
     RuleEffect,
     StepKind,
     ToolCall,
     UnsupportedReason,
+    VerdictCode,
     VerificationStatus,
 )
 from core.engine import StageContractError
@@ -28,10 +28,10 @@ from core.engine.stages import (
     EvidenceConfidence,
     PolicyEvaluator,
     ReferenceResolver,
-    StubDecider,
     TraceAssembler,
+    VerdictEngine,
 )
-from tests.engine.builders import T0, claim, context, evidence, proposal, rule
+from tests.engine.builders import T0, claim, context, evidence, proposal, rule, stored
 
 
 def confident(threshold: float = 0.5) -> ConfidenceBreakdown:
@@ -237,29 +237,29 @@ def test_confidence_threshold_is_configurable_without_a_policy_pack():
 def test_decider_escalates_when_anything_blocks():
     p = proposal([claim("clm_a", "ev_nope")])
     ctx = context(p, confidence=confident(), unresolved_refs=("ev_nope",))
-    out = StubDecider().run(ctx)
+    out = VerdictEngine().run(ctx)
     v = out.updates["verdict"]
-    assert v.decision is Decision.ESCALATE_TO_HUMAN
+    assert v.code is VerdictCode.ESCALATE_TO_HUMAN
     assert [b.key for b in v.blockers] == [("unresolved_reference", "ev_nope")]
-    assert "unresolved_reference x1" in v.rationale.text
+    assert "Needs a person: unresolved_reference ev_nope." in v.rationale.text
     assert v.rationale.cited_ids == ()  # never cites an id that does not resolve
 
 
 def test_decider_escalates_on_low_confidence():
     low = EvidenceConfidence().run(context(proposal())).updates["confidence"]
     ctx = context(proposal(), confidence=low)
-    v = StubDecider().run(ctx).updates["verdict"]
-    assert v.decision is Decision.ESCALATE_TO_HUMAN
+    v = VerdictEngine().run(ctx).updates["verdict"]
+    assert v.code is VerdictCode.ESCALATE_TO_HUMAN
     assert [b.code for b in v.blockers] == [BlockerCode.LOW_CONFIDENCE]
 
 
 @pytest.mark.parametrize("proposed", ["approve", "deny"])
 def test_decider_keeps_the_proposed_decision_without_blockers(proposed):
     ctx = context(proposal(decision=proposed), confidence=confident())
-    v = StubDecider().run(ctx).updates["verdict"]
-    assert v.decision is Decision(proposed)
+    v = VerdictEngine().run(ctx).updates["verdict"]
+    assert v.code is VerdictCode.ALLOW
     assert v.blockers == ()
-    assert "No blockers." in v.rationale.text
+    assert "No blockers and no warnings." in v.rationale.text
     assert v.rationale.text.endswith("Confidence 0.90 (uncalibrated; threshold 0.50).")
 
 
@@ -267,20 +267,26 @@ def test_decider_takes_every_finding_as_input():
     p = proposal([claim("clm_a", "ev_1")])
     ctx = resolved_ctx(p)
     ctx = replace(ctx, **ClaimVerifier().run(ctx).updates, confidence=confident())
-    out = StubDecider().run(ctx)
+    out = VerdictEngine().run(ctx)
     assert out.inputs == ("prop_1", ctx.verifications[0].id)
 
 
 def test_decider_needs_confidence():
     with pytest.raises(StageContractError, match="confidence"):
-        StubDecider().run(context(proposal()))
+        VerdictEngine().run(context(proposal()))
 
 
 # ---------------------------------------------------------------------- trace
 
 
 def test_trace_assembler_needs_a_verdict():
-    with pytest.raises(StageContractError, match="verdict"):
+    with pytest.raises(StageContractError, match="no decide stage ran"):
+        TraceAssembler().run(stored(context(proposal())))
+
+
+def test_trace_assembler_reads_the_store_not_the_context():
+    """A context whose inputs were never stored can't be assembled."""
+    with pytest.raises(StageContractError, match="inputs were not stored"):
         TraceAssembler().run(context(proposal()))
 
 
@@ -289,10 +295,10 @@ def test_trace_assembler_records_run_times_from_the_clock():
     real = EvidenceConfidence(escalation_threshold=0.0).run(context(p)).updates["confidence"]
     ctx = context(p, confidence=real)
     later = T0 + timedelta(seconds=2)
-    ctx = replace(ctx, clock=lambda: later, **StubDecider().run(ctx).updates)
+    ctx = replace(ctx, clock=lambda: later, **VerdictEngine().run(ctx).updates)
     decide = AuditStep(
         id="step_1", order=1, kind=StepKind.DECIDE, summary="d", outputs=(ctx.verdict.id,)
     )
-    trace = TraceAssembler().run(replace(ctx, steps=(decide,))).updates["trace"]
+    trace = TraceAssembler().run(stored(replace(ctx, steps=(decide,)))).updates["trace"]
     assert (trace.run.started_at, trace.run.finished_at) == (T0, later)
     assert trace.prediction is None

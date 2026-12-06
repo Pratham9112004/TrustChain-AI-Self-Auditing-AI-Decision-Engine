@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.contracts import BlockerCode, Decision
+from core.contracts import BlockerCode, VerdictCode
 from demos import phase5_confidence as demo
 
 
@@ -19,8 +19,8 @@ def test_every_variant_moves_the_component_it_targets(results):
 
 def test_the_clean_file_is_approved_with_its_breakdown_in_the_trace(results):
     r = results["clean"]
-    assert r.decision is Decision.APPROVE and r.verdict.blockers == ()
-    c = r.verdict.confidence
+    assert r.verdict is VerdictCode.ALLOW and r.trace.verdict.blockers == ()
+    c = r.trace.verdict.confidence
     assert c.overall == pytest.approx(0.869483, abs=1e-6)
     assert not c.is_probability
     # the only doubt: hand-set source priors (DTI rests on paystub x application)
@@ -32,11 +32,11 @@ def test_the_clean_file_is_approved_with_its_breakdown_in_the_trace(results):
 def test_an_unstable_agent_is_escalated_on_confidence_alone(results):
     r = results["unstable agent"]
     assert demo.components(r)["agreement"] == pytest.approx(2 / 4, abs=1e-6)
-    assert [b.code for b in r.verdict.blockers] == [BlockerCode.LOW_CONFIDENCE]
+    assert [b.code for b in r.trace.verdict.blockers] == [BlockerCode.LOW_CONFIDENCE]
 
 
 def test_no_priors_means_every_source_counts_as_a_coin_flip(results):
-    c = results["no priors"].verdict.confidence
+    c = results["no priors"].trace.verdict.confidence
     assert set(c.source_reliability.values()) == {0.5}
 
 

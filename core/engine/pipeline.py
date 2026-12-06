@@ -13,6 +13,9 @@ Responsibilities kept in the pipeline, not in the stages (ADR-013):
 - **Versions and run metadata.** ``ComponentVersions`` comes from the stages' declared
   versions, the verification and policy packs selected for the task kind, and the
   source priors; ``RunInfo`` (random run ID, wall clock) is the only non-replayable part.
+- **Storage.** The audit's inputs, then every stage's artifacts and step, are written to
+  an ``ArtifactStore`` as they are produced, and the pipeline keeps a receipt (content
+  hash) of each. The trace assembler builds the trace from the store alone (ADR-033).
 """
 
 from __future__ import annotations
@@ -37,11 +40,19 @@ from core.contracts import (
     make_id,
 )
 from core.contracts.hashing import sha256_hex
+from core.engine.artifacts import (
+    INPUTS_STAGE,
+    ArtifactRecord,
+    ArtifactStore,
+    InMemoryArtifactStore,
+    step_slot,
+)
 from core.engine.context import ARTIFACT_SLOTS, AuditContext
 from core.engine.stage import Stage, StageContractError
 from core.engine.stages import default_stages
 from core.engine.store import EvidenceStore
 from core.evidence.reliability import SourceRegistry
+from core.explain import Summarizer
 from core.policy.pack import PolicyRegistry
 from core.verification.freetext import FreeTextVerifier
 from core.verification.pack import PackRegistry
@@ -107,6 +118,7 @@ def component_versions(stages: Sequence[Stage], policy_pack: str) -> ComponentVe
         verifier=tag(StepKind.VERIFY_CLAIMS),
         confidence=tag(StepKind.ASSESS_CONFIDENCE),
         llm=getattr(by_kind.get(StepKind.VERIFY_CLAIMS), "component_tag", None),
+        summarizer=getattr(stages[-1], "summarizer_tag", None) if stages else None,
     )
 
 
@@ -135,9 +147,13 @@ class AuditPipeline:
         packs: PackRegistry | None = None,
         reliability: SourceRegistry | None = None,
         clock: Callable[[], datetime] = _utcnow,
+        artifacts: ArtifactStore | None = None,
     ) -> None:
         """``policies`` selects a policy pack per task kind; ``policy_rules`` (with the
-        ``policy_pack`` label) is a fixed rule set for every task. Not both."""
+        ``policy_pack`` label) is a fixed rule set for every task. Not both.
+
+        ``artifacts`` keeps every audit's stored artifacts (e.g. ``SqlArtifactStore``);
+        without it each audit gets a fresh in-memory store, dropped when it finishes."""
         if policies is not None and policy_rules:
             raise PipelineConfigError("give either a policy registry or fixed policy_rules")
         self._stages = tuple(stages)
@@ -148,6 +164,7 @@ class AuditPipeline:
         self._packs = packs or PackRegistry()
         self._reliability = reliability or SourceRegistry()
         self._clock = clock
+        self._artifacts = artifacts
         self.component_versions = component_versions(self._stages, policy_pack).model_copy(
             update={"source_priors": self._reliability.version}
         )
@@ -156,38 +173,71 @@ class AuditPipeline:
     def stages(self) -> tuple[Stage, ...]:
         return self._stages
 
+    def versions_for(self, task_kind: str) -> ComponentVersions:
+        """The component versions an audit of this task kind records (packs included)."""
+        versions = self.component_versions
+        pack = self._packs.for_task(task_kind)
+        if pack is not None:
+            versions = versions.model_copy(update={"verification_pack": pack.version})
+        if self._policies is not None and (policy := self._policies.for_task(task_kind)):
+            versions = versions.model_copy(update={"policy_pack": policy.version})
+        return versions
+
     def audit(
-        self, proposal: DecisionProposal, samples: Sequence[DecisionProposal] = ()
+        self,
+        proposal: DecisionProposal,
+        samples: Sequence[DecisionProposal] = (),
+        *,
+        consistency: SelfConsistency | None = None,
     ) -> AuditedDecision:
         """Audit one proposal. Same proposal + samples + store + versions => same replay view.
 
         ``samples`` are optional re-runs of the same agent on the same task (sampled at
         temperature > 0); they feed the confidence ``agreement`` component and are part
         of the input fingerprint. A sample from another agent or task raises
-        ``SampleMismatchError``.
+        ``SampleMismatchError``. ``consistency`` gives the samples as already recorded
+        (a replay of a trace has only the record, not the sample proposals); not both.
         """
-        consistency = SelfConsistency.from_proposals(proposal, samples) if samples else None
+        if samples and consistency is not None:
+            raise ValueError("give the samples or their recorded consistency, not both")
+        if samples:
+            consistency = SelfConsistency.from_proposals(proposal, samples)
         proposal_hash = proposal.content_hash()
         pack = self._packs.for_task(proposal.task.kind)
         policy = self._policies.for_task(proposal.task.kind) if self._policies else None
-        versions = self.component_versions
-        if pack is not None:
-            versions = versions.model_copy(update={"verification_pack": pack.version})
-        if policy is not None:
-            versions = versions.model_copy(update={"policy_pack": policy.version})
+        versions = self.versions_for(proposal.task.kind)
+        rules = policy.rules if policy is not None else self._policy_rules
+        run_id = f"run_{uuid.uuid4().hex}"
+        store = self._artifacts if self._artifacts is not None else InMemoryArtifactStore()
+        receipts: dict[str, str] = {}
+
+        def keep(seq: int, stage: str, slot: str, value: Any) -> None:
+            record = ArtifactRecord.of(run_id, seq, stage, slot, value)
+            store.put(record)
+            receipts[slot] = record.content_hash
+
+        for slot, value in (
+            ("proposal", proposal),
+            ("policy_rules", rules),
+            ("component_versions", versions),
+            ("self_consistency", consistency),
+        ):
+            keep(0, INPUTS_STAGE, slot, value)
         ctx = AuditContext(
             proposal=proposal,
             proposal_hash=proposal_hash,
             store=self._store,
-            policy_rules=policy.rules if policy is not None else self._policy_rules,
+            policy_rules=rules,
             component_versions=versions,
             pack=pack,
             policy=policy,
             reliability=self._reliability,
             self_consistency=consistency,
-            run_id=f"run_{uuid.uuid4().hex}",
+            run_id=run_id,
             started_at=self._clock(),
             clock=self._clock,
+            artifacts=store,
+            receipts=dict(receipts),
         )
         for order, stage in enumerate(self._stages, start=1):
             out = stage.run(ctx)
@@ -197,6 +247,9 @@ class AuditPipeline:
                     f"stage {stage.name} returned undeclared slots {sorted(undeclared)}"
                 )
             changes: dict[str, Any] = dict(out.updates)
+            for slot, value in out.updates.items():
+                if slot != "trace":  # the trace is assembled from the others, not stored here
+                    keep(order, stage.name, slot, value)
             if stage.step_kind is not None:
                 step = AuditStep(
                     id=make_id(IdPrefix.STEP, proposal_hash, order, stage.step_kind.value),
@@ -207,7 +260,8 @@ class AuditPipeline:
                     outputs=_node_ids(out.updates.values()),
                 )
                 changes["steps"] = (*ctx.steps, step)
-            ctx = replace(ctx, **changes)
+                keep(order, stage.name, step_slot(order), step)
+            ctx = replace(ctx, **changes, receipts=dict(receipts))
 
         if ctx.trace is None:
             raise StageContractError(f"stage {self._stages[-1].name} did not produce a trace")
@@ -223,14 +277,17 @@ def default_pipeline(
     packs: PackRegistry | None = None,
     reliability: SourceRegistry | None = None,
     free_text: FreeTextVerifier | None = None,
+    summarizer: Summarizer | None = None,
     clock: Callable[[], datetime] = _utcnow,
+    artifacts: ArtifactStore | None = None,
 ) -> AuditPipeline:
     """The default stages (see core/engine/stages/). Without ``packs`` the verifier has no
     field maps or derivations; without ``free_text`` it has no Layer 2; without
     ``policies`` (or fixed ``policy_rules``) there are no rules; without ``reliability``
-    every source weighs the same, so no conflict can be resolved."""
+    every source weighs the same, so no conflict can be resolved; without ``summarizer``
+    the plain-language summary comes from the template."""
     return AuditPipeline(
-        default_stages(free_text=free_text),
+        default_stages(free_text=free_text, summarizer=summarizer),
         store,
         policy_rules=policy_rules,
         policy_pack=policy_pack,
@@ -238,4 +295,5 @@ def default_pipeline(
         packs=packs,
         reliability=reliability,
         clock=clock,
+        artifacts=artifacts,
     )

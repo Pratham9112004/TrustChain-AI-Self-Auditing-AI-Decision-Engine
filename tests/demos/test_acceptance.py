@@ -15,8 +15,8 @@ from api.app import create_app
 from core.contracts import (
     AuditedDecision,
     AuditTrace,
-    Decision,
     UnsupportedReason,
+    VerdictCode,
     VerificationStatus,
 )
 from demos import phase1_skeleton
@@ -54,7 +54,7 @@ def test_trace_is_valid_against_the_json_schemas_and_the_contracts(results, path
 def test_trace_is_mostly_empty_and_escalates(results, path):
     t = results[path].trace
     assert t.proposal == propose()
-    assert results[path].decision is Decision.ESCALATE_TO_HUMAN
+    assert results[path].verdict is VerdictCode.ESCALATE_TO_HUMAN
     assert [e.id for e in t.evidence] == ["ev_receipt_total"]
     assert [s.id for s in t.sources] == ["src_receipt_0001"]
     assert t.unresolved_refs == ("ev_manager_email",)

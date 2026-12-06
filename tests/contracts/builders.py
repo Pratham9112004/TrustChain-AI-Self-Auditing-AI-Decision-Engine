@@ -1,8 +1,9 @@
 """Test builders: the hand-written examples and a minimal valid APPROVE trace.
 
 Tests mutate plain dicts, then ``seal()`` recomputes what is derived from the rest of the
-trace (the hashes that bind it to its inputs, and the confidence breakdown), so each test
-exercises exactly one broken invariant.
+trace (the hashes that bind it to its inputs, the confidence breakdown, the verdict's
+warnings and code, and the summary), so each test exercises exactly one broken invariant.
+Blockers are never derived: a test that changes the findings says which blockers follow.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from core.contracts import (
     AuditTrace,
+    Blocker,
     Claim,
     ClaimVerification,
     Conflict,
@@ -27,10 +29,13 @@ from core.contracts import (
     SelfConsistency,
     Source,
     compute_input_fingerprint,
+    compute_warnings,
     content_hash,
+    decide_verdict,
     score_confidence,
 )
 from core.contracts.confidence import METHOD
+from core.explain import TemplateSummarizer
 
 #: Reliability given to a source type the trace's breakdown does not list yet.
 DEFAULT_RELIABILITY = 0.5
@@ -84,9 +89,40 @@ def rescore(trace: dict[str, Any]) -> dict[str, Any]:
     return trace
 
 
-def seal(trace: dict[str, Any], *, rescore_confidence: bool = True) -> dict[str, Any]:
-    """Recompute proposal_hash, input_fingerprint and (unless told not to) the confidence
-    breakdown after a mutation."""
+def derive_verdict(trace: dict[str, Any]) -> dict[str, Any]:
+    """Set the verdict's warnings and code from the findings and the listed blockers."""
+    proposal = DecisionProposal.model_validate(trace["proposal"])
+    warnings = compute_warnings(
+        proposed_decision=proposal.proposed_decision,
+        policy_results=_many(PolicyResult, trace.get("policy_results")),
+        conflicts=_many(Conflict, trace.get("conflicts")),
+        missing_info=_many(MissingInfo, trace.get("missing_info")),
+        verifications=_many(ClaimVerification, trace.get("verifications")),
+    )
+    blockers = _many(Blocker, trace["verdict"].get("blockers"))
+    trace["verdict"]["warnings"] = [w.model_dump(mode="json") for w in warnings]
+    trace["verdict"]["code"] = decide_verdict(blockers, warnings).value
+    return trace
+
+
+def summarize(trace: dict[str, Any]) -> dict[str, Any]:
+    """Give the trace the template summary of itself (replacing any summary it has)."""
+    trace["summary"] = None
+    draft = AuditTrace.model_validate(trace)
+    trace["summary"] = TemplateSummarizer().summarize(draft).model_dump(mode="json")
+    return trace
+
+
+def seal(
+    trace: dict[str, Any],
+    *,
+    rescore_confidence: bool = True,
+    derive: bool = True,
+) -> dict[str, Any]:
+    """Recompute proposal_hash, input_fingerprint and, unless told not to, the confidence
+    breakdown (``rescore_confidence``) and the verdict's warnings and code (``derive``)
+    after a mutation. A summary already present is dropped unless ``derive`` is False:
+    it described the trace before the mutation."""
     proposal = DecisionProposal.model_validate(trace["proposal"])
     trace["proposal_hash"] = proposal.content_hash()
     sources = tuple(Source.model_validate(s) for s in trace["sources"])
@@ -95,16 +131,30 @@ def seal(trace: dict[str, Any], *, rescore_confidence: bool = True) -> dict[str,
     trace["input_fingerprint"] = compute_input_fingerprint(trace["proposal_hash"], sources, samples)
     if rescore_confidence:
         rescore(trace)
+    if derive:
+        derive_verdict(trace)
+        trace.pop("summary", None)
     return trace
 
 
-def build(trace: dict[str, Any], *, rescore_confidence: bool = True) -> AuditTrace:
-    return AuditTrace.model_validate(seal(trace, rescore_confidence=rescore_confidence))
+def build(
+    trace: dict[str, Any], *, rescore_confidence: bool = True, derive: bool = True
+) -> AuditTrace:
+    return AuditTrace.model_validate(
+        seal(trace, rescore_confidence=rescore_confidence, derive=derive)
+    )
 
 
-def expect_invalid(trace: dict[str, Any], match: str, *, rescore_confidence: bool = True) -> None:
+def build_summarized(trace: dict[str, Any]) -> AuditTrace:
+    """``build`` plus the template summary: a trace an AuditedDecision can carry."""
+    return AuditTrace.model_validate(summarize(seal(trace)))
+
+
+def expect_invalid(
+    trace: dict[str, Any], match: str, *, rescore_confidence: bool = True, derive: bool = True
+) -> None:
     with pytest.raises(ValidationError, match=match):
-        build(trace, rescore_confidence=rescore_confidence)
+        build(trace, rescore_confidence=rescore_confidence, derive=derive)
 
 
 def evidence(eid: str, content: str, source_id: str = "src_1") -> dict[str, Any]:
@@ -222,8 +272,9 @@ def minimal_trace_dict() -> dict[str, Any]:
             "id": "vd_1",
             "proposal_id": "prop_p1",
             "proposed_decision": "approve",
-            "decision": "approve",
+            "code": "allow",
             "blockers": [],
+            "warnings": [],
             # Exactly what score_confidence makes of this trace. The threshold is 0, so
             # tests that add findings decide LOW_CONFIDENCE themselves.
             "confidence": {

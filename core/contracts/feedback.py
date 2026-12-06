@@ -26,6 +26,7 @@ from core.contracts.common import (
 )
 from core.contracts.ids import AttributionId, GraphNodeId, IdPrefix, OutcomeId, TraceId, kind_of
 from core.contracts.trace import AuditTrace
+from core.contracts.verdict import Verdict, VerdictCode
 
 
 class Outcome(Contract):
@@ -48,6 +49,7 @@ class DecisionCorrectness(StrEnum):
     FALSE_APPROVE = "false_approve"
     FALSE_DENY = "false_deny"
     ESCALATED = "escalated"  # judged separately (was escalation warranted?)
+    BLOCKED = "blocked"  # a BLOCK verdict; judged separately (was the block warranted?)
 
 
 EXPECTED_DECISION = {
@@ -57,6 +59,18 @@ EXPECTED_DECISION = {
     DecisionCorrectness.FALSE_DENY: Decision.DENY,
     DecisionCorrectness.ESCALATED: Decision.ESCALATE_TO_HUMAN,
 }
+
+
+def verdict_correctness_fits(correctness: DecisionCorrectness, verdict: Verdict) -> bool:
+    """Can a verdict be judged this way? A BLOCK is judged as BLOCKED, an escalation as
+    ESCALATED; an allowed action is judged like the decision it let run."""
+    if verdict.code is VerdictCode.BLOCK:
+        return correctness is DecisionCorrectness.BLOCKED
+    if verdict.code is VerdictCode.ESCALATE_TO_HUMAN:
+        return correctness is DecisionCorrectness.ESCALATED
+    return EXPECTED_DECISION.get(correctness) is verdict.proposed_decision
+
+
 WRONG = frozenset({DecisionCorrectness.FALSE_APPROVE, DecisionCorrectness.FALSE_DENY})
 
 
@@ -184,13 +198,16 @@ def validate_feedback(
             errors.append("attribution.trace_id does not match the trace")
         if attribution.outcome_id != outcome.id:
             errors.append("attribution.outcome_id does not match the outcome")
-        pairs = (
-            ("proposal", attribution.proposal_correctness, trace.proposal.proposed_decision),
-            ("verdict", attribution.verdict_correctness, trace.verdict.decision),
-        )
-        for label, correctness, decision in pairs:
-            if EXPECTED_DECISION[correctness] is not decision:
-                errors.append(f"{label} correctness {correctness} impossible for {decision}")
+        proposed = trace.proposal.proposed_decision
+        if EXPECTED_DECISION.get(attribution.proposal_correctness) is not proposed:
+            errors.append(
+                f"proposal correctness {attribution.proposal_correctness} impossible for {proposed}"
+            )
+        if not verdict_correctness_fits(attribution.verdict_correctness, trace.verdict):
+            errors.append(
+                f"verdict correctness {attribution.verdict_correctness} impossible for "
+                f"{trace.verdict.code}"
+            )
         nodes = trace.nodes()
         errors += [
             f"attribution blames {c.node_id}, which is not in the trace"

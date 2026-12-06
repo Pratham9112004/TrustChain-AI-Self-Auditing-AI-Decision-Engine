@@ -107,7 +107,7 @@ def label_of(node: BaseModel) -> str:
         case AuditStep():
             return f"{node.order}. {node.kind.value}"
         case Verdict():
-            return f"{node.decision.value} (agent proposed {node.proposed_decision.value})"
+            return f"{node.code.name} (agent proposed {node.proposed_decision.value})"
         case Outcome():
             return _short(f"{node.target} = {node.actual!r}")
     return type(node).__name__  # pragma: no cover - every graph node type is listed above

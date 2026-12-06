@@ -36,6 +36,7 @@ class CompletenessChecker:
             unresolved_refs=ctx.unresolved_refs,
             pack=ctx.pack,
             proposal_hash=ctx.proposal_hash,
+            proposed_decision=ctx.proposal.proposed_decision,
         )
         if not items:
             summary = (

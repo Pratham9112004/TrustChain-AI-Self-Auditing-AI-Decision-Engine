@@ -117,3 +117,33 @@ def test_outcome_without_prediction_skips_target_check(minimal, outcome):
     trace = build(minimal)
     outcome.update(trace_id=trace.trace_id, case_id=trace.case_id, target="anything.else")
     validate_feedback(trace, Outcome.model_validate(outcome))
+
+
+@pytest.mark.parametrize(
+    ("code", "proposed", "fits"),
+    [
+        ("block", "approve", {"blocked"}),
+        ("escalate_to_human", "approve", {"escalated"}),
+        ("allow", "approve", {"correct_approve", "false_approve"}),
+        ("allow_with_warnings", "deny", {"correct_deny", "false_deny"}),
+        ("allow", "escalate_to_human", {"escalated"}),
+    ],
+)
+def test_which_correctness_fits_which_verdict(code, proposed, fits):
+    """A BLOCK is judged as BLOCKED, an escalation as ESCALATED, and an allowed action as
+    the decision it let run."""
+    from core.contracts import Verdict
+    from core.contracts.feedback import DecisionCorrectness, verdict_correctness_fits
+    from tests.contracts.test_verdict import verdict
+
+    blockers = {
+        "block": [{"code": "policy_deny", "subject": "pr_1"}],
+        "escalate_to_human": [{"code": "unresolved_conflict", "subject": "cf_1"}],
+    }.get(code, [])
+    warnings = (
+        [{"code": "claim_unsupported", "subject": "cv_1"}] if code == "allow_with_warnings" else []
+    )
+    v = Verdict.model_validate(
+        verdict(code=code, proposed_decision=proposed, blockers=blockers, warnings=warnings)
+    )
+    assert {c.value for c in DecisionCorrectness if verdict_correctness_fits(c, v)} == fits

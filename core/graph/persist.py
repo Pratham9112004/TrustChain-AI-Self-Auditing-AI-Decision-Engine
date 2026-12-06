@@ -7,11 +7,15 @@
   the same transaction. They make the graph queryable with SQL and loadable without
   re-validating the trace. ``verify_index`` rebuilds the graph from the trace and compares.
 - Outcomes are appended (ADR-009); the trace itself is never rewritten.
+- Every stored trace and outcome gets an entry in the hash-chained audit log, in the same
+  transaction (ADR-035), so ``core.ledger.verify_log`` can detect any later change.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from datetime import datetime
 
 import networkx as nx
 from sqlalchemy import Connection, func, insert, select
@@ -20,6 +24,7 @@ from core.contracts import AuditTrace, Outcome, canonical_json
 from core.graph.build import attach_outcome, build_graph
 from core.graph.model import GRAPH_BUILDER_VERSION
 from core.graph.render import to_node_link
+from core.ledger import AuditLog, EntryKind
 from core.storage import Database
 from core.storage import schema as t
 
@@ -70,8 +75,11 @@ def _write_graph(conn: Connection, trace_id: str, g: nx.MultiDiGraph, first_seq:
 
 
 class GraphRepository:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, *, clock: Callable[[], datetime] | None = None) -> None:
+        """``clock`` stamps the audit-log entries (wall clock by default)."""
         self._db = db
+        self.database = db
+        self.log = AuditLog(db) if clock is None else AuditLog(db, clock)
 
     # ------------------------------------------------------------------ writes
 
@@ -101,6 +109,7 @@ class GraphRepository:
                 )
             )
             _write_graph(conn, trace.trace_id, g)
+            self.log.append(conn, EntryKind.TRACE, trace.trace_id, new_json)
         return g
 
     def add_outcome(self, outcome: Outcome) -> None:
@@ -124,12 +133,14 @@ class GraphRepository:
                     t.graph_edges.c.trace_id == trace.trace_id
                 )
             ).scalar()
+            outcome_json = outcome.model_dump_json()
             conn.execute(
                 insert(t.outcomes).values(
-                    id=outcome.id, trace_id=outcome.trace_id, json=outcome.model_dump_json()
+                    id=outcome.id, trace_id=outcome.trace_id, json=outcome_json
                 )
             )
             _write_graph(conn, trace.trace_id, g, first_seq=next_seq + 1)
+            self.log.append(conn, EntryKind.OUTCOME, outcome.id, outcome_json)
 
     # ------------------------------------------------------------------ reads
 

@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.app import create_app
-from core.contracts import AuditedDecision, Decision, DecisionProposal
+from core.contracts import AuditedDecision, Decision, DecisionProposal, VerdictCode
 from sdk import (
     AuditMismatchError,
     AuditRequestError,
@@ -42,7 +42,7 @@ def test_decorator_returns_an_audited_decision_in_process(in_process):
     assert isinstance(result, AuditedDecision)
     assert result.trace.proposal == agent()
     # one supported claim, nothing against it, confidence 0.71 >= 0.5: approved
-    assert result.decision is Decision.APPROVE
+    assert result.verdict is VerdictCode.ALLOW
     assert not result.requires_human
 
 
@@ -163,7 +163,7 @@ def test_samples_re_run_the_agent_and_feed_agreement(transport, in_process, clie
         "prop_r1",
         "prop_r2",
     ]
-    agreement = next(c for c in result.verdict.confidence.components if c.name == "agreement")
+    agreement = next(c for c in result.trace.verdict.confidence.components if c.name == "agreement")
     assert agreement.value == pytest.approx(2 / 3, abs=1e-6)
 
 

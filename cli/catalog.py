@@ -1,0 +1,71 @@
+"""Rebuild the pipeline that produced a trace, from the components shipped in ``plugins/``.
+
+A trace names its auditor configuration in ``component_versions``. The catalog picks, for
+each component, the shipped variant with that version (a pack registry or none, a
+priors file or the empty registry, the LLM by provider and model). A component it can't
+find is left at the default, and the replay then reports the mismatch instead of
+guessing. LLM calls answer only from the audit database's cache.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import plugins
+from core.contracts import AuditTrace
+from core.engine import AuditPipeline, EvidenceStore, default_pipeline
+from core.evidence.reliability import SourceRegistry
+from core.explain import LLMSummarizer, Summarizer
+from core.policy.pack import PolicyRegistry
+from core.replay import replay_only_llm
+from core.storage import Database
+from core.verification.llm import LLMEntailmentVerifier, SqlLLMCache
+from core.verification.pack import PackRegistry
+
+PLUGINS = Path(plugins.__file__).resolve().parent
+NO_POLICY = "none@0.0.0"
+
+
+def priors_candidates() -> list[SourceRegistry]:
+    return [SourceRegistry()] + [
+        SourceRegistry.from_yaml(p) for p in sorted((PLUGINS / "source_priors").glob("*.yaml"))
+    ]
+
+
+def parse_llm_tag(tag: str) -> tuple[str, str]:
+    """``provider:model@prompt`` -> (provider, model)."""
+    provider, _, rest = tag.partition(":")
+    model = rest.rsplit("@", 1)[0]
+    if not provider or not model:
+        raise ValueError(f"not an LLM component tag: {tag!r}")
+    return provider, model
+
+
+def pipeline_for(trace: AuditTrace, store: EvidenceStore, db: Database) -> AuditPipeline:
+    v = trace.component_versions
+    reliability = next(
+        (r for r in priors_candidates() if r.version == v.source_priors), SourceRegistry()
+    )
+    cache = SqlLLMCache(db)
+    free_text = None
+    if v.llm is not None:
+        free_text = LLMEntailmentVerifier(replay_only_llm(*parse_llm_tag(v.llm), cache))
+    summarizer: Summarizer | None = None
+    if v.summarizer is not None and v.summarizer.startswith(f"{LLMSummarizer.name}@"):
+        # llm_summary@<version>+<provider>:<model>@<prompt>+<fallback>
+        llm_tag = v.summarizer.split("+")[1]
+        summarizer = LLMSummarizer(replay_only_llm(*parse_llm_tag(llm_tag), cache))
+    return default_pipeline(
+        store,
+        policies=(
+            PolicyRegistry.from_dir(PLUGINS / "policy_packs")
+            if v.policy_pack != NO_POLICY
+            else None
+        ),
+        packs=PackRegistry.from_dir(PLUGINS / "verification_packs")
+        if v.verification_pack
+        else None,
+        reliability=reliability,
+        free_text=free_text,
+        summarizer=summarizer,
+    )

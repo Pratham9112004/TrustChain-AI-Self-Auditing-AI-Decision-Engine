@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from core.contracts import AuditTrace, BlockerCode, Decision, Edge, EdgeRelation
+from core.contracts import AuditTrace, BlockerCode, Decision, Edge, EdgeRelation, VerdictCode
 from tests.contracts.builders import build, evidence, expect_invalid, seal
 
 # ---------------------------------------------------------------------- acceptance
@@ -18,21 +18,21 @@ def test_hand_written_example_validates(example_trace):
     t = example_trace
     assert t.case_id == "APP-2026-0042"
     assert t.proposal.proposed_decision is Decision.APPROVE
-    assert t.verdict.decision is Decision.ESCALATE_TO_HUMAN
-    assert not t.verdict.agrees_with_proposal
+    assert t.verdict.code is VerdictCode.ESCALATE_TO_HUMAN
+    assert not t.verdict.may_execute and t.verdict.requires_human
     assert t.unresolved_refs == ("ev_employer_letter",)
 
 
 def test_minimal_approve_trace_validates(minimal):
     t = build(minimal)
-    assert t.verdict.decision is Decision.APPROVE
-    assert t.compute_blockers() == ()
+    assert t.verdict.code is VerdictCode.ALLOW and t.verdict.may_execute
+    assert t.compute_blockers() == () and t.compute_warnings() == ()
 
 
 def test_example_blockers_are_exactly_the_recomputed_ones(example_trace):
     computed = {b.key for b in example_trace.compute_blockers()}
     assert computed == {
-        ("policy_escalate", "pr_employment_status"),
+        ("policy_not_evaluable", "pr_employment_status"),
         ("unresolved_conflict", "cf_income"),
         ("blocking_missing_info", "mi_employment_status"),
         ("unresolved_reference", "ev_employer_letter"),
@@ -170,7 +170,6 @@ def test_dangling_agent_reference_listed_is_accepted_but_blocks(minimal):
     minimal["proposal"]["evidence_refs"].append("ev_ghost")
     minimal["unresolved_refs"] = ["ev_ghost"]
     expect_invalid(minimal, "verdict misses blocker")
-    minimal["verdict"]["decision"] = "escalate_to_human"
     minimal["verdict"]["blockers"] = [{"code": "unresolved_reference", "subject": "ev_ghost"}]
     t = build(minimal)
     assert t.compute_blockers()[0].code is BlockerCode.UNRESOLVED_REFERENCE
@@ -391,7 +390,6 @@ def _add_omission(trace: dict[str, Any], field: str = "x.flag", obs_field: str =
     ]
     trace["steps"][2]["outputs"].append("om_flag")
     vd = trace["verdict"]
-    vd["decision"] = "escalate_to_human"
     vd["blockers"] = [{"code": "material_omission", "subject": "om_flag"}]
 
 
@@ -503,7 +501,9 @@ def test_unresolved_conflict_blocks_approval(minimal):
     _add_income_conflict(minimal, resolved=False)
     expect_invalid(minimal, r"verdict misses blocker \('unresolved_conflict', 'cf_x'\)")
     minimal["verdict"]["blockers"] = [{"code": "unresolved_conflict", "subject": "cf_x"}]
-    expect_invalid(minimal, "APPROVE is not allowed with blockers")
+    assert build(minimal).verdict.code is VerdictCode.ESCALATE_TO_HUMAN
+    minimal["verdict"]["code"] = "allow"
+    expect_invalid(minimal, "contradicts its own blockers", derive=False)
 
 
 # ---------------------------------------------------------------------- policy
@@ -542,17 +542,33 @@ def test_result_for_unknown_rule(minimal):
     expect_invalid(minimal, "pr_max_x --evaluates--> rule_ghost: unknown id")
 
 
-def test_hard_policy_deny_lets_the_auditor_deny_an_approval(minimal):
-    minimal["observations"][0]["value"] = 500
-    r = minimal["policy_results"][0]
-    r.update(status="fail", observed_value=500, effect="deny")
-    v = minimal["verdict"]
-    v["decision"] = "deny"
-    v["blockers"] = [{"code": "policy_deny", "subject": "pr_max_x"}]
+def _fail_max_x(trace: dict[str, Any]) -> None:
+    trace["observations"][0]["value"] = 500
+    trace["policy_results"][0].update(status="fail", observed_value=500, effect="deny")
+
+
+def test_a_hard_policy_deny_blocks_an_approval(minimal):
+    _fail_max_x(minimal)
+    expect_invalid(minimal, r"verdict misses blocker \('policy_deny', 'pr_max_x'\)")
+    minimal["verdict"]["blockers"] = [{"code": "policy_deny", "subject": "pr_max_x"}]
     t = build(minimal)
-    assert t.verdict.decision is Decision.DENY
-    v["decision"] = "escalate_to_human"  # escalating instead is also allowed
-    build(minimal)
+    assert t.verdict.code is VerdictCode.BLOCK and not t.verdict.may_execute
+    assert Edge("vd_1", "pr_max_x", EdgeRelation.BLOCKED_BY) in t.references()
+
+
+@pytest.mark.parametrize("proposed", ["deny", "escalate_to_human"])
+def test_a_proposal_that_agrees_with_a_policy_deny_is_not_blocked(minimal, proposed):
+    _fail_max_x(minimal)
+    minimal["proposal"]["proposed_decision"] = proposed
+    minimal["verdict"]["proposed_decision"] = proposed
+    t = build(minimal)
+    assert t.verdict.blockers == ()
+    assert [w.key for w in t.verdict.warnings] == [("policy_deny_agreed", "pr_max_x")]
+    assert t.verdict.code is VerdictCode.ALLOW_WITH_WARNINGS
+    assert Edge("vd_1", "pr_max_x", EdgeRelation.WARNED_BY) in t.references()
+    # and a POLICY_DENY blocker there would be unfounded
+    minimal["verdict"]["blockers"] = [{"code": "policy_deny", "subject": "pr_max_x"}]
+    expect_invalid(minimal, "verdict lists unfounded blocker")
 
 
 # ---------------------------------------------------------------------- audit steps
@@ -608,12 +624,10 @@ def test_verdict_must_judge_the_embedded_proposal(minimal):
 
 def test_verdict_must_copy_the_proposed_decision(minimal):
     minimal["verdict"]["proposed_decision"] = "escalate_to_human"
-    minimal["verdict"]["decision"] = "escalate_to_human"
     expect_invalid(minimal, "verdict.proposed_decision does not match")
 
 
 def test_verdict_cannot_invent_blockers(minimal):
-    minimal["verdict"]["decision"] = "escalate_to_human"
     minimal["verdict"]["blockers"] = [{"code": "unresolved_conflict", "subject": "pr_max_x"}]
     expect_invalid(minimal, "verdict lists unfounded blocker")
 
@@ -625,15 +639,31 @@ def test_verdict_cannot_hide_blockers(example):
     expect_invalid(example, "verdict misses blocker \\('unresolved_conflict', 'cf_income'\\)")
 
 
-def test_example_cannot_be_flipped_to_approve(example):
-    example["verdict"]["decision"] = "approve"
-    expect_invalid(example, "APPROVE is not allowed with blockers")
+def test_example_cannot_be_flipped_to_allow(example):
+    example["verdict"]["code"] = "allow"
+    expect_invalid(example, "contradicts its own blockers", derive=False)
+
+
+def test_verdict_cannot_hide_warnings(example):
+    example["verdict"]["warnings"] = []
+    example["verdict"]["code"] = "escalate_to_human"
+    expect_invalid(
+        example, r"verdict misses warning \('claim_unsupported', 'cv_employment'\)", derive=False
+    )
+
+
+def test_verdict_cannot_invent_warnings(minimal):
+    minimal["verdict"]["warnings"] = [{"code": "claim_unsupported", "subject": "cv_x"}]
+    minimal["verdict"]["code"] = "allow_with_warnings"
+    expect_invalid(minimal, "verdict lists unfounded warning", derive=False)
 
 
 def test_contradicted_claim_blocks_approval(minimal):
     minimal["verifications"][0]["status"] = "contradicted"
     minimal["verdict"]["blockers"] = [{"code": "claim_contradicted", "subject": "cv_x"}]
-    expect_invalid(minimal, r"APPROVE is not allowed with blockers: claim_contradicted\(cv_x\)")
+    t = build(minimal)
+    assert t.verdict.code is VerdictCode.ESCALATE_TO_HUMAN
+    assert t.verdict.blockers[0].level.value == "escalate"
 
 
 def test_run_cannot_finish_before_it_starts(minimal):

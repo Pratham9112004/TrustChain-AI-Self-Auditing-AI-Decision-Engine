@@ -9,6 +9,7 @@ can alter them.
 from __future__ import annotations
 
 from sqlalchemy import (
+    DDL,
     Column,
     Float,
     ForeignKey,
@@ -19,6 +20,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    event,
 )
 
 metadata = MetaData()
@@ -120,6 +122,37 @@ graph_edges = Table(
     ForeignKeyConstraint(["trace_id", "dst"], ["graph_nodes.trace_id", "graph_nodes.node_id"]),
 )
 
+# ------------------------------------------------------------------ audit artifacts
+
+#: Every input and stage output of an audit run, as canonical JSON with its hash
+#: (ADR-033). The trace assembler builds the trace only from these rows.
+audit_artifacts = Table(
+    "audit_artifacts",
+    metadata,
+    Column("run_id", String, primary_key=True),
+    Column("slot", String, primary_key=True),
+    Column("seq", Integer, nullable=False),
+    Column("stage", String, nullable=False),
+    Column("content_hash", String, nullable=False),
+    Column("json", Text, nullable=False),
+)
+
+# ------------------------------------------------------------------ audit log
+
+#: Append-only, hash-chained log of what was recorded (ADR-035). Each entry hashes the
+#: previous entry's hash, so changing, removing or reordering any entry breaks the chain.
+audit_log = Table(
+    "audit_log",
+    metadata,
+    Column("seq", Integer, primary_key=True, autoincrement=False),
+    Column("kind", String, nullable=False),
+    Column("ref_id", String, nullable=False, index=True),
+    Column("payload_hash", String, nullable=False),
+    Column("prev_hash", String, nullable=False),
+    Column("entry_hash", String, nullable=False, unique=True),
+    Column("recorded_at", String, nullable=False),
+)
+
 # ------------------------------------------------------------------ LLM response cache
 
 #: One row per distinct LLM request (ADR-022). The key hashes provider, model, prompt
@@ -134,3 +167,22 @@ llm_cache = Table(
     Column("request", Text, nullable=False),
     Column("response", Text, nullable=False),
 )
+
+# ------------------------------------------------------------------ append-only guards
+
+#: Tables whose rows are never changed or removed once written (ADR-035). The triggers
+#: are defence in depth: ``core.ledger.verify_log`` checks the bytes and does not rely
+#: on them.
+APPEND_ONLY = (audit_log, traces, outcomes)
+
+for _table in APPEND_ONLY:
+    for _op in ("UPDATE", "DELETE"):
+        event.listen(
+            _table,
+            "after_create",
+            DDL(
+                f"CREATE TRIGGER IF NOT EXISTS {_table.name}_no_{_op.lower()} "
+                f"BEFORE {_op} ON {_table.name} "
+                f"BEGIN SELECT RAISE(ABORT, '{_table.name} is append-only'); END"
+            ),
+        )

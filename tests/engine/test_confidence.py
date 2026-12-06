@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from core.contracts import AuditTrace, BlockerCode, Decision, SampleMismatchError
+from core.contracts import AuditTrace, BlockerCode, Decision, SampleMismatchError, VerdictCode
 from core.engine import default_pipeline
 from core.evidence.reliability import SourceRegistry
 from core.policy.pack import PolicyPack, PolicyRegistry
@@ -30,7 +30,7 @@ def audit(p=None, samples=(), **kw):
 
 
 def conf(result):
-    return result.verdict.confidence
+    return result.trace.verdict.confidence
 
 
 def comp(result, name):
@@ -52,8 +52,8 @@ def test_the_threshold_comes_from_the_policy_pack():
     strict = audit(policies=policies(escalation_threshold=0.9))
     assert conf(strict).escalation_threshold == 0.9
     assert conf(strict).below_threshold  # 0.707 < 0.9
-    assert strict.decision is Decision.ESCALATE_TO_HUMAN
-    assert [b.code for b in strict.verdict.blockers] == [BlockerCode.LOW_CONFIDENCE]
+    assert strict.verdict is VerdictCode.ESCALATE_TO_HUMAN
+    assert [b.code for b in strict.trace.verdict.blockers] == [BlockerCode.LOW_CONFIDENCE]
 
 
 def test_the_pack_default_threshold_is_used_without_a_confidence_section():
@@ -106,8 +106,8 @@ def test_disagreeing_samples_can_push_a_proposal_below_the_threshold():
     p = proposal([claim("clm_a", "ev_1")])
     result = audit(p, [rerun(p, "deny", i) for i in range(3)])
     assert comp(result, "agreement").value == 0.25
-    assert result.decision is Decision.ESCALATE_TO_HUMAN
-    assert [b.code for b in result.verdict.blockers] == [BlockerCode.LOW_CONFIDENCE]
+    assert result.verdict is VerdictCode.ESCALATE_TO_HUMAN
+    assert [b.code for b in result.trace.verdict.blockers] == [BlockerCode.LOW_CONFIDENCE]
 
 
 def test_a_sampled_audit_replays_identically():

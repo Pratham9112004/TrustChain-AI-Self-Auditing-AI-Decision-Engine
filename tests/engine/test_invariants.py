@@ -30,6 +30,7 @@ from core.contracts import (
     ThresholdRule,
     ToolCall,
     UnsupportedReason,
+    VerdictCode,
     VerificationStatus,
 )
 from core.engine import AuditPipeline, InMemoryEvidenceStore
@@ -240,6 +241,26 @@ def oracle_policy_blockers(w: World) -> int:
     )
 
 
+def oracle_warnings(w: World) -> int:
+    """Unsupported claims warn; a not-evaluable rule that only flags warns twice: its
+    result (POLICY_FLAG) and the DEGRADING missing item it leaves."""
+    unsupported = sum(
+        oracle_verification(w, c)[0] is VerificationStatus.UNSUPPORTED for c in w.proposal.claims
+    )
+    flagged = sum(
+        oracle_policy(w, r) is PolicyStatus.NOT_EVALUABLE and r.on_missing == "flag"
+        for r in w.rules
+    )
+    return unsupported + 2 * flagged
+
+
+def oracle_verdict(blockers: int, warnings: int) -> VerdictCode:
+    """Generated rules never FAIL, so nothing can BLOCK."""
+    if blockers:
+        return VerdictCode.ESCALATE_TO_HUMAN
+    return VerdictCode.ALLOW_WITH_WARNINGS if warnings else VerdictCode.ALLOW
+
+
 def run(w: World, confident: bool = False) -> AuditedDecision:
     # A zero threshold never raises LOW_CONFIDENCE, so the generated cases reach APPROVE and
     # DENY too; the real scorer still runs and the trace still recomputes it.
@@ -291,17 +312,17 @@ def test_skeleton_invariants_hold_for_generated_cases(seed):
 
     # confidence: claim support matches the oracle's own count (no LLM layer here), the
     # score is labelled uncalibrated, and LOW_CONFIDENCE blocks exactly below threshold
-    conf = result.verdict.confidence
+    conf = result.trace.verdict.confidence
     support = next(c for c in conf.components if c.name == "claim_support")
     supported = sum(oracle_verification(w, c)[0] is VerificationStatus.SUPPORTED for c in p.claims)
     assert support.value == pytest.approx(supported / len(p.claims) if p.claims else 0.0, abs=1e-6)
     assert not conf.is_probability
-    low = any(b.code is BlockerCode.LOW_CONFIDENCE for b in result.verdict.blockers)
+    low = any(b.code is BlockerCode.LOW_CONFIDENCE for b in result.trace.verdict.blockers)
     assert low is conf.below_threshold
-    if result.verdict.blockers:
-        assert result.decision is Decision.ESCALATE_TO_HUMAN
-    else:
-        assert result.decision is p.proposed_decision
+    vd = result.trace.verdict
+    assert len(vd.warnings) == oracle_warnings(w)
+    assert result.verdict is oracle_verdict(len(vd.blockers), len(vd.warnings))
+    assert result.proposed_decision is p.proposed_decision
 
     # replay: a second audit is identical apart from run metadata
     assert run(w).trace.replay_view() == t.replay_view()
@@ -316,11 +337,8 @@ def test_decision_rule_with_real_confidence(seed):
         oracle_verification(w, c)[0] is VerificationStatus.CONTRADICTED for c in w.proposal.claims
     )
     expected_blockers = len(oracle_unresolved(w)) + oracle_policy_blockers(w) + contradicted
-    assert len(result.verdict.blockers) == expected_blockers
-    if expected_blockers:
-        assert result.decision is Decision.ESCALATE_TO_HUMAN
-    else:
-        assert result.decision is w.proposal.proposed_decision
+    assert len(result.trace.verdict.blockers) == expected_blockers
+    assert result.verdict is oracle_verdict(expected_blockers, oracle_warnings(w))
 
 
 def test_generated_cases_cover_every_branch_of_interest():
@@ -329,7 +347,9 @@ def test_generated_cases_cover_every_branch_of_interest():
     for seed in SEEDS:
         w = make_world(seed)
         r = run(w, confident=True)
-        seen.add(f"decision:{r.decision.value}")
+        seen.add(f"verdict:{r.verdict.value}")
+        if r.may_execute:
+            seen.add(f"allowed:{r.proposed_decision.value}")
         seen |= {f"reason:{v.reason}" for v in r.trace.verifications}
         seen |= {f"status:{v.status}" for v in r.trace.verifications}
         seen.add(f"unresolved:{bool(r.trace.unresolved_refs)}")
@@ -339,9 +359,11 @@ def test_generated_cases_cover_every_branch_of_interest():
         seen |= {f"shared:{s.case_id is None}" for s in r.trace.sources}
         seen.add(f"tool_calls:{bool(w.proposal.tool_calls)}")
     assert seen >= {
-        "decision:approve",
-        "decision:deny",
-        "decision:escalate_to_human",
+        "verdict:allow",
+        "verdict:allow_with_warnings",
+        "verdict:escalate_to_human",
+        "allowed:approve",
+        "allowed:deny",
         "reason:no_resolvable_citation",
         "reason:citation_silent",
         "reason:derivation_unknown",

@@ -4,7 +4,8 @@
     def underwrite(case_id: str) -> DecisionProposal: ...
 
     result = underwrite("APP-1")        # an AuditedDecision, not the raw proposal
-    if result.requires_human: ...
+    if result.requires_human: ...       # verdict ESCALATE_TO_HUMAN
+    elif result.may_execute: ...        # ALLOW or ALLOW_WITH_WARNINGS (BLOCK: never run)
 
 The caller never sees an unaudited proposal. The decorator also checks that the audit
 it got back is about the proposal it sent (same ``proposal_hash``), so a transport bug

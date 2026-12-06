@@ -138,6 +138,9 @@ reasons:* unverifiable; a coded blocker list can be recomputed.
 phase. Soft-rule `flag` effects don't block; they lower confidence. A contradicted agent
 claim blocks approval even when the auditor's observations would pass policy, because
 the proposal's reasoning was built on a misreading.
+**Update (Phase 6).** The APPROVE / DENY / ESCALATE rule above is replaced by the gate
+codes of ADR-032 (ALLOW, ALLOW_WITH_WARNINGS, ESCALATE_TO_HUMAN, BLOCK); recomputed,
+never narrated, blockers remain.
 
 ## ADR-008: Policy rules are declarative data, evaluated only on usable claims
 
@@ -672,3 +675,84 @@ label in the rationale.
 at or above the threshold keeps the agent's decision. The example trace and test
 builders carry recomputed breakdowns. Calibration, agent reliability and the real decide
 stage are still to come.
+
+## ADR-032: The verdict is a gate code; only a violated hard constraint blocks
+
+**Context.** The decide stage was a stub (any blocker escalates, otherwise the agent's
+decision stands) and the verdict reused the proposal's APPROVE / DENY / ESCALATE.
+**Decision.** `Verdict.code` is `ALLOW`, `ALLOW_WITH_WARNINGS`, `ESCALATE_TO_HUMAN` or
+`BLOCK`, ruling on whether the agent's proposed action may execute. Each blocker code has
+a fixed level: only `policy_deny` blocks, and it is raised only when the proposal
+violates the rule (an APPROVE against a failing hard field rule, or any failing
+forbidden rule). A DENY or ESCALATE proposal that agrees with a hard rule gets the
+`policy_deny_agreed` warning. A NOT_EVALUABLE blocking rule raises the new
+`policy_not_evaluable` (escalate). `compute_warnings()` and `decide_verdict()` live
+next to `compute_blockers()` in the contracts; the engine (`verdict_rules@1.0.0`) and
+the trace both use them, and the `Verdict` refuses a code that doesn't follow from its
+own blockers and warnings.
+**Rejected.** *Keeping APPROVE / DENY / ESCALATE:* mixes the case outcome with the
+gate. *Blocking every proposal on a hard DENY failure:* blocks correct denials.
+*Blocking contradicted claims:* a contradiction may be an extraction error; a person
+should look.
+**Consequences.** `AuditedDecision` carries `verdict`, `proposed_decision`,
+`may_execute`, `requires_human`, `blocked`; feedback judges a BLOCK as `blocked`. The
+log of every call is in [PHASE6_DECISIONS.md](PHASE6_DECISIONS.md) A and B.
+
+## ADR-033: The trace is assembled only from per-stage stored artifacts
+
+**Context.** "The trace is a byproduct" was a convention: the assembler read the
+pipeline's in-memory context.
+**Decision.** The pipeline writes the audit's inputs and then every stage's output and
+step to an `ArtifactStore` (in memory by default, `SqlArtifactStore` for table
+`audit_artifacts`) as canonical JSON under a content hash, keeping a receipt of each
+hash. The `TraceAssembler` reads the run back from the store, checks every record
+against its hash and its receipt and the slot set against what was written,
+re-validates each as its contract type, and builds the trace from those alone.
+**Rejected.** *Assembling from the context and storing a copy:* nobody would read it.
+*Storing only the finished trace:* nothing shows what each stage produced.
+**Consequences.** A record changed, added or lost mid-run fails the audit
+(`StageContractError`); tests drive this with a tampering store.
+
+## ADR-034: A plain-language summary with validated citations, LLM optional
+
+**Context.** Principle 9: any ID an LLM cites must exist in the evidence graph; a
+summary for non-technical readers must not be able to misstate the verdict.
+**Decision.** `AuditTrace.summary` (required in `AuditedDecision`) is written after the
+verdict by a `Summarizer`. Valid means: every sentence cites a node; cited IDs are
+nodes of this trace; the verdict and every blocker subject are cited; exactly the
+verdict's code is named. `TemplateSummarizer` always passes and is the default.
+`LLMSummarizer` keeps a model's answer only if it passes every check, otherwise it uses
+the template and records `fallback_reason`; answers are never repaired. The summarizer
+tag is recorded in `ComponentVersions.summarizer`.
+**Rejected.** *Checking only that cited IDs exist:* the summary could omit the blocker
+that matters. *Filtering bad sentences:* the auditor would become the author of the rest.
+**Consequences.** Without an API key every summary is the template. The check covers
+citations and the verdict code, not the truth of every sentence.
+
+## ADR-035: An append-only, hash-chained audit log with a verify command
+
+**Context.** Stored traces and outcomes must be tamper-evident.
+**Decision.** Table `audit_log`: one entry per stored trace or outcome, written in the
+same transaction, holding the hash of the record's stored bytes, the previous entry's
+hash and its own hash over all fields. SQLite triggers refuse UPDATE and DELETE on the
+log, traces and outcomes. `verify_log` (CLI: `python -m cli verify`) checks sequence,
+links, entry hashes, payloads, coverage in both directions and re-validation, and an
+optional anchor (`--expect-head`) that must still be in the chain.
+**Rejected.** *A separate log file:* two stores to keep in step. *A Merkle tree:* proves
+single entries to third parties, which nothing needs yet.
+**Consequences.** Any edit, deletion, insertion or reordering is detected; removing the
+newest entries with their records is detected only with an anchor kept elsewhere.
+
+## ADR-036: Replay from a trace, with version checks and replay-only LLM calls
+
+**Context.** Principle 6 needs an operational check, not only a test.
+**Decision.** `replay(trace, make_pipeline)` rebuilds the evidence store from the trace
+(or uses the live one), refuses a pipeline whose component versions differ
+(VERSION_MISMATCH), re-runs the audit with the recorded self-consistency and LLM answers
+from the cache only, and compares replay views: IDENTICAL, or DIVERGED with the first
+divergent stage and the differing JSON paths, or FAILED (e.g. a cache miss).
+`python -m cli replay` rebuilds the auditor from the shipped plugins by version.
+**Rejected.** *Replaying from stored artifacts:* proves storage, not determinism.
+**Consequences.** All Phase 5 and 6 demo audits replay identically. Settings that are not
+versioned (the stage default escalation threshold) are caught as DIVERGED, not
+VERSION_MISMATCH.

@@ -4,7 +4,7 @@
 
 A clean loan file (``LOAN-0043``) goes through the real adapters, loan verification and
 policy packs, and loan source priors. Every claim is supported, every rule passes, and
-nothing conflicts or is missing, so the auditor APPROVES: confidence 0.87, with the
+nothing conflicts or is missing, so the verdict is ALLOW: confidence 0.87, with the
 only doubt coming from how reliable the sources are.
 
 Then **one thing changes at a time**, and the demo shows which component moves:
@@ -28,7 +28,7 @@ import argparse
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from core.contracts import AuditedDecision, Claim, Decision, DecisionProposal
+from core.contracts import AuditedDecision, Claim, Decision, DecisionProposal, VerdictCode
 from core.engine import InMemoryEvidenceStore, default_pipeline
 from core.evidence import Extraction
 from core.evidence.reliability import SourceRegistry
@@ -182,20 +182,20 @@ def run() -> dict[str, AuditedDecision]:
 
 
 def components(result: AuditedDecision) -> dict[str, float]:
-    return {c.name: c.value for c in result.verdict.confidence.components}
+    return {c.name: c.value for c in result.trace.verdict.confidence.components}
 
 
 def mismatches(results: dict[str, AuditedDecision]) -> list[str]:
     """Each variant must lower its target component and the overall below the clean
-    file's; the clean file must be approved and every score labelled uncalibrated."""
+    file's; the clean file must be allowed and every score labelled uncalibrated."""
     out: list[str] = []
     base = results["clean"]
-    if base.decision is not Decision.APPROVE:
-        out.append(f"clean: expected approve, got {base.decision.value}")
-    base_values, base_overall = components(base), base.verdict.confidence.overall
+    if base.verdict is not VerdictCode.ALLOW:
+        out.append(f"clean: expected allow, got {base.verdict.name}")
+    base_values, base_overall = components(base), base.trace.verdict.confidence.overall
     for v in VARIANTS:
         r = results[v.name]
-        conf = r.verdict.confidence
+        conf = r.trace.verdict.confidence
         if conf.is_probability:
             out.append(f"{v.name}: an uncalibrated score is labelled as a probability")
         if v.target is None:
@@ -206,7 +206,7 @@ def mismatches(results: dict[str, AuditedDecision]) -> list[str]:
             out.append(f"{v.name}: {v.target} should fall below {before}, got {after}")
         if conf.overall >= base_overall:
             out.append(f"{v.name}: overall {conf.overall} should fall below {base_overall}")
-    if results["unstable agent"].decision is not Decision.ESCALATE_TO_HUMAN:
+    if results["unstable agent"].verdict is not VerdictCode.ESCALATE_TO_HUMAN:
         out.append("unstable agent: expected escalation on confidence alone")
     return out
 
@@ -232,9 +232,9 @@ SHORT = {
 
 
 def render_breakdown(result: AuditedDecision) -> str:
-    conf = result.verdict.confidence
+    conf = result.trace.verdict.confidence
     lines = [
-        f"== {result.trace.proposal.id}: {result.decision.value}, confidence "
+        f"== {result.trace.proposal.id}: {result.verdict.name}, confidence "
         f"{conf.overall:.3f} ({conf.calibration.value}, {conf.method}), "
         f"threshold {conf.escalation_threshold}",
         "   overall = product of value ** weight:",
@@ -247,7 +247,7 @@ def render_breakdown(result: AuditedDecision) -> str:
 
 
 def render_table(results: dict[str, AuditedDecision]) -> str:
-    head = f"{'variant':<20}" + "".join(f"{SHORT[n]:>9}" for n in ORDER) + "  overall  decision"
+    head = f"{'variant':<20}" + "".join(f"{SHORT[n]:>9}" for n in ORDER) + "  overall  verdict"
     lines = [head, "-" * len(head)]
     for v in VARIANTS:
         r = results[v.name]
@@ -259,7 +259,7 @@ def render_table(results: dict[str, AuditedDecision]) -> str:
             for n in ORDER
         )
         lines.append(
-            f"{v.name:<20}{cells}  {r.verdict.confidence.overall:>7.3f}  {r.decision.value}"
+            f"{v.name:<20}{cells}  {r.trace.verdict.confidence.overall:>7.3f}  {r.verdict.name}"
         )
     lines.append("* = the component the variant was planted to lower; - = not measured")
     lines.append("All scores are UNCALIBRATED heuristics, not probabilities (until calibrated).")

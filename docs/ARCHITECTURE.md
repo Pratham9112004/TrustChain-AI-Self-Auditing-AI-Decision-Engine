@@ -1,6 +1,6 @@
 # TrustChain AI: Architecture
 
-> Status: **Phase 5: confidence.** The contracts, the staged auditor pipeline,
+> Status: **Phase 6: verdict and audit trail.** The contracts, the staged auditor pipeline,
 > the `@audited` SDK decorator and `POST /audit` run end to end (Phase 1). Phase 2 added
 > evidence adapters with re-readable provenance, a SQLite evidence store that keeps raw
 > content, Beta reliability priors per source type, and the evidence graph. Phase 3 makes
@@ -13,10 +13,12 @@
 > ([decision log](PHASE4_DECISIONS.md)). Phase 5 scores confidence: a decomposed,
 > **uncalibrated** weighted product of claim support, source reliability, optional
 > agreement across re-runs of the agent, conflict, completeness and soft-rule flags,
-> recomputed by the trace ([decision log](PHASE5_DECISIONS.md)). Decide is still the
-> stub rule (any blocker escalates, otherwise the agent's decision stands), so verdicts
-> can now be `APPROVE`. The simulator and UI are the *planned* design. Section 11 shows
-> what exists today.
+> recomputed by the trace ([decision log](PHASE5_DECISIONS.md)). Phase 6 replaces the
+> decide stub with the gate verdict (`ALLOW`, `ALLOW_WITH_WARNINGS`, `ESCALATE_TO_HUMAN`,
+> `BLOCK`), assembles the trace only from per-stage stored artifacts, adds a cited
+> plain-language summary, an append-only hash-chained audit log with a verifier, and
+> replay from a trace ([decision log](PHASE6_DECISIONS.md)). The simulator and UI are the
+> *planned* design. Section 11 shows what exists today.
 
 ## 1. What the system does
 
@@ -27,9 +29,10 @@ cites, the tools it called and its rationale.
 TrustChain is an **auditor that is independent of the agent**. It does not trust the
 proposal. It fetches the evidence itself, reads its own observations from it, checks
 every claim against the evidence the claim cites, looks for conflicts and gaps, applies
-policy deterministically, scores its confidence, and issues a **Verdict**:
-`APPROVE`, `DENY` or `ESCALATE_TO_HUMAN`. Every verdict comes with an **AuditTrace**, a
-machine-readable record of the whole chain:
+policy deterministically, scores its confidence, and issues a **Verdict** on whether the
+proposed action may run: `ALLOW`, `ALLOW_WITH_WARNINGS`, `ESCALATE_TO_HUMAN` or `BLOCK`.
+Every verdict comes with an **AuditTrace**, a machine-readable record of the whole chain,
+and a plain-language summary whose every sentence cites the trace:
 
 ```
 proposal → evidence used → observations → claim verifications → conflicts / missing info
@@ -52,8 +55,9 @@ The code and ADRs refer to these by number.
    ID, timestamp, content hash and extraction method.
 3. **Hard policy constraints are enforced by a deterministic policy engine.** Neither the
    agent nor an LLM can override them.
-4. **Three outputs, not two:** `APPROVE`, `DENY`, `ESCALATE_TO_HUMAN`. The auditor
-   abstains when confidence is low or conflicts are unresolved.
+4. **More than yes or no:** the verdict is `ALLOW`, `ALLOW_WITH_WARNINGS`,
+   `ESCALATE_TO_HUMAN` or `BLOCK`. The auditor abstains (escalates) when confidence is
+   low or conflicts are unresolved, and blocks only an action that violates a hard rule.
 5. **Replayable:** same inputs + same component versions ⇒ same verdict. LLM calls are
    temperature 0 and cached; a MockLLM covers tests and offline work.
 6. **Learning must be measurable** (calibration curves, source-reliability and
@@ -237,8 +241,10 @@ classDiagram
     }
     class Verdict {
       id: vd_
-      decision
+      code
+      proposed_decision
       blockers
+      warnings
     }
     class ConfidenceBreakdown {
       overall
@@ -289,8 +295,8 @@ classDiagram
 | `PolicyRule`, `PolicyResult` | One of five rule kinds (`threshold`, `required_evidence`, `source_requirement`, `human_approval`, `forbidden`; ADR-025) and its evaluation: PASS / FAIL / NOT_EVALUABLE, the claims and evidence it rests on, the subjects it judged, an explanation. |
 | `Prediction` | Optional auditor forecast of the outcome (what `Outcome` is compared with). |
 | `ConfidenceBreakdown` | How sure the auditor is that the *proposed* decision is correct: an overall score, its `method`, every component with its weight and refs, the source reliabilities used, and `calibration` (`uncalibrated` until outcomes calibrate it; only then is it a probability; ADR-029). |
-| `Verdict` | The ruling: decision, blockers, confidence, rationale. |
-| `AuditTrace` | The bundle of all the above for one audit, plus the reasoning path (`AuditStep`s) and any self-consistency samples (re-runs of the agent: ID, hash, decision; ADR-030). |
+| `Verdict` | The ruling on the proposed action: gate code, blockers, warnings, confidence, rationale (ADR-032). |
+| `AuditTrace` | The bundle of all the above for one audit, plus the reasoning path (`AuditStep`s), any self-consistency samples (re-runs of the agent: ID, hash, decision; ADR-030) and the plain-language `AuditSummary` (cited node IDs, generator, fallback reason; ADR-034). |
 | `Outcome`, `ErrorAttribution` | Later, append-only records: what happened, and who was to blame. |
 
 ## 5. IDs and cross-references
@@ -336,7 +342,7 @@ ID references inside the nodes, and `AuditTrace.references()` is the single defi
 | `rests_on`, `judged` | policy result → evidence / proposal, tool call or source a forbidden rule judged |
 | `would_clear` | missing info → the blocking findings supplying it would clear |
 | `step_input`, `step_output` | step → any node |
-| `judges`, `blocked_by`, `cites`, `weighed` | verdict → proposal / blocker node / cited node / confidence input |
+| `judges`, `blocked_by`, `warned_by`, `cites`, `weighed` | verdict → proposal / blocker node / warning node / cited node / confidence input |
 
 The example in [`docs/examples/audit_trace.example.json`](examples/audit_trace.example.json),
 trimmed to what drives the verdict. The agent proposed APPROVE; the auditor escalated:
@@ -432,32 +438,44 @@ flowchart LR
 
 ## 7. Verdict rules
 
-The auditor **gates** the agent's decision; it does not redo the task (ADR-007).
+The auditor **gates** the agent's proposed action; it does not redo the task (ADR-007,
+ADR-032). Blockers and warnings are computed from the findings by `compute_blockers()`
+and `compute_warnings()`, and the code by `decide_verdict()` (all in
+`core/contracts/verdict.py`). The engine's decide stage calls them to build the verdict,
+and the trace calls them to check one, so the two can't drift:
 
-**Blockers** are computed from the findings by `compute_blockers()` (in
-`core/contracts/verdict.py`). The engine's decide stage calls it to build the verdict, and
-`AuditTrace.compute_blockers()` calls it to check one, so the two can't drift:
+| Blocker | Raised by | Level |
+|---|---|---|
+| `policy_deny` | a failing DENY rule the proposal violates: an APPROVE against a hard field rule, or any failing forbidden rule (tool, source, decision) | **BLOCK** |
+| `policy_escalate` | a failing rule whose effect is `escalate` | escalate |
+| `policy_not_evaluable` | a NOT_EVALUABLE rule whose effect is `deny` or `escalate` | escalate |
+| `unresolved_conflict` | a conflict with no resolution | escalate |
+| `claim_outweighed` | a resolved conflict in which an agent claim is on a losing side | escalate |
+| `blocking_missing_info` | missing info with impact `blocking` | escalate |
+| `claim_contradicted` | an agent claim its own citations contradict | escalate |
+| `material_omission` | a material fact no agent claim mentions | escalate |
+| `unresolved_reference` | each ID in `unresolved_refs` | escalate |
+| `low_confidence` | `confidence.overall < escalation_threshold` | escalate |
 
-| Blocker | Raised by |
+| Warning | Raised by |
 |---|---|
-| `policy_deny` / `policy_escalate` | a policy result whose effect is `deny` / `escalate` |
-| `unresolved_conflict` | a conflict with no resolution |
-| `claim_outweighed` | a resolved conflict in which an agent claim is on a losing side |
-| `blocking_missing_info` | missing info with impact `blocking` |
-| `claim_contradicted` | an agent claim its own citations contradict |
-| `material_omission` | a material fact no agent claim mentions |
-| `unresolved_reference` | each ID in `unresolved_refs` |
-| `low_confidence` | `confidence.overall < escalation_threshold` |
+| `policy_deny_agreed` | a failing hard field rule the proposal agrees with (it denies or escalates) |
+| `policy_flag` | a soft rule that failed or could not be evaluated |
+| `claim_unsupported` | an agent claim its citations do not establish |
+| `llm_only_support` | a claim supported only by the LLM layer |
+| `degrading_missing_info` | missing info with impact `degrading` |
+| `conflict_resolved` | a conflict settled by source reliability with no agent claim on the losing side |
 
-The verdict must list **exactly** these blockers; it can neither hide nor invent one.
-Then:
+The verdict must list **exactly** these blockers and warnings; it can neither hide nor
+invent one. Then:
 
-- **APPROVE** only if the agent proposed APPROVE **and** there are no blockers.
-- **DENY** only if the agent proposed DENY, **or** a hard policy rule denies.
-- **ESCALATE_TO_HUMAN** is always allowed: abstaining is never unsafe.
+- **BLOCK** if any blocker has level BLOCK: the action must not run.
+- **ESCALATE_TO_HUMAN** if there is any other blocker: a person decides.
+- **ALLOW_WITH_WARNINGS** if there are only warnings: the action may run, with them shown.
+- **ALLOW** otherwise.
 
-Which of DENY/ESCALATE to choose when both are allowed is an engine policy, decided in
-the engine phase. The contract only guards the unsafe directions.
+The `Verdict` contract refuses a code that does not follow from its own blockers and
+warnings.
 
 ## 8. What validation guarantees
 
@@ -486,7 +504,8 @@ cross-references, so full validation needs the Python models:
 | One missing item per field; ranks 1..n; `would_clear`, `unblocks` and the order recomputed from the verdict's blockers | ❌ | ✅ |
 | Derivations acyclic | ❌ | ✅ |
 | Every finding produced by exactly one step; steps ordered; one final DECIDE step outputs the verdict | ❌ | ✅ |
-| Verdict blockers = recomputed blockers; gate rules (§7); rationale citations exist | ❌ | ✅ |
+| Verdict blockers and warnings = recomputed ones; the code follows from them (§7); rationale citations exist | ❌ | ✅ |
+| Summary: every sentence cited, only nodes of this trace, the verdict and every blocker node cited, exactly the verdict's code named | ❌ | ✅ |
 | Outcome/attribution match the trace; blamed nodes exist and fit the error category | ❌ | ✅ |
 
 ## 9. Confidence, outcomes and learning
@@ -527,7 +546,7 @@ cross-references, so full validation needs the Python models:
   verdict (ADR-009). Learned parameters are published as new versions, so every past
   verdict stays replayable.
 
-## 10. Determinism and replay
+## 10. Determinism, replay and the audit log
 
 - Auditor IDs are content-derived (`make_id`), so the same inputs produce the same IDs.
 - `proposal_hash` covers the proposal exactly as submitted. `input_fingerprint` covers
@@ -535,9 +554,22 @@ cross-references, so full validation needs the Python models:
   hashes of any self-consistency samples.
 - `component_versions` names everything on the auditor side whose change could change the
   verdict: auditor, policy pack, verifier, verification pack, source priors, confidence
-  method, extractor, risk model, LLM.
+  method, extractor, risk model, LLM, summarizer.
 - `run` (run ID, start/finish time) is the only part allowed to differ between replays;
   `AuditTrace.replay_view()` excludes it (ADR-010).
+- **Stored artifacts (ADR-033).** The pipeline writes the inputs and every stage's output
+  and step to an artifact store as hashed canonical JSON; the trace assembler builds the
+  trace only from those records, after checking each against its hash and the receipt
+  the pipeline kept.
+- **Replay (ADR-036).** `core.replay.replay` re-runs an audit from its trace: evidence
+  from the trace (or the live store), recorded samples, LLM answers from the cache only.
+  It refuses a pipeline with other component versions, and otherwise reports IDENTICAL
+  or the first stage that diverged. `python -m cli replay --db F --all` does this for a
+  database, rebuilding the auditor from the shipped plugins by version.
+- **Audit log (ADR-035).** Each stored trace and outcome gets an entry in `audit_log`,
+  chained by hashes over the exact stored bytes; triggers refuse UPDATE and DELETE.
+  `python -m cli verify --db F [--expect-head H]` checks the chain, every record,
+  coverage and re-validation; an anchor `H` kept elsewhere also catches truncation.
 
 ## 11. Layout and status
 
@@ -547,10 +579,16 @@ core/contracts/      ✅ Phase 0: Pydantic contracts, ID scheme, hashing, schema
                         Phase 2: Provenance.span (CharSpan / JsonPointerSpan), BetaPrior
                         Phase 5: confidence scorer + calibration label, SelfConsistency,
                         AuditRequest, lineage (claim_evidence, claim_bases)
-core/engine/         ✅ Phase 1: staged pipeline, AuditContext, case-scoped evidence store
+                        Phase 6: gate verdict, warnings, decide_verdict(), AuditSummary
+core/engine/         ✅ Phase 1: staged pipeline, AuditContext, case-scoped evidence store;
+                        Phase 6: per-stage artifact store (memory / SQLite)
 core/engine/stages/  ⏳ real: resolve (+ case-file sweep), observe, verify, omissions,
-                        conflicts, policy, missing info, confidence; stub: decide;
+                        conflicts, policy, missing info, confidence, decide (verdict
+                        rules), trace assembly from stored artifacts + summary;
                         predict is not in the pipeline yet
+core/explain/        ✅ Phase 6: template and LLM summarizers (validated citations)
+core/ledger/         ✅ Phase 6: hash-chained audit log, verify_log
+core/replay/         ✅ Phase 6: replay from a trace, divergence report
 core/verification/   ✅ Phase 3: packs, matchers, observations + derivations, layered
                         verifier, omissions, LLM layer (provider, cache, MockLLM,
                         citation validator, entailment), lexical baseline
@@ -568,17 +606,20 @@ plugins/verification_packs ✅ Phase 3: expense.yaml, loan.yaml (field maps, tol
 plugins/llm          ✅ Phase 3: AnthropicProvider (optional [llm] extra)
 sdk/                 ✅ Phase 1: @audited, InProcessAuditor, HttpAuditor (imports only core.contracts);
                         Phase 5: @audited(samples=N) re-runs for self-consistency
-api/                 ✅ Phase 1: FastAPI app, POST /audit, GET /health (not wired to GraphRepository yet);
-                        Phase 5: POST /audit/sampled
+api/                 ✅ Phase 1: FastAPI app, POST /audit, GET /health;
+                        Phase 5: POST /audit/sampled; Phase 6: with a repository, every
+                        audit stored and logged, GET /traces/{id}, GET /log/verify
+cli/                 ✅ Phase 6: python -m cli verify / replay
 demos/               ✅ Phase 1: mock agent + skeleton demo; Phase 2: evidence-layer demo;
                         Phase 3: claim-verification demo; Phase 4: policy demo;
-                        Phase 5: confidence demo
+                        Phase 5: confidence demo; Phase 6: verdict + log + replay demo
 evals/               ✅ Phase 3: labelled claim-verification set, runner, generated report
 simulator/           ⏳ synthetic world with hidden ground truth
 frontend/            ⏳ trace and evidence-graph viewer
-docs/                ✅ this file, DECISIONS.md, PHASE4/5_DECISIONS.md, schemas/, examples/
+docs/                ✅ this file, DECISIONS.md, PHASE4/5/6_DECISIONS.md, schemas/, examples/
 tests/               ✅ contracts, engine, evidence, verification, conflicts, policy, confidence, evals,
-                        graph, plugins, storage, sdk, api, demos, layout and dependency rules
+                        explain, ledger, replay, graph, plugins, storage, sdk, api, cli, demos,
+                        layout and dependency rules
 ```
 
 ### The pipeline (ADR-013)
@@ -588,8 +629,8 @@ flowchart LR
     P["DecisionProposal"] --> R["resolve references<br/>+ sweep case file"]
     R --> O["observe<br/>(field map + derivations)"] --> V["verify claims<br/>(3 layers)"]
     V --> OM["omissions"] --> C["conflicts<br/>(reliability vote)"] --> PO["policy<br/>(per world)"]
-    PO --> M["missing info<br/>(ranked)"] --> CO["confidence<br/>(uncalibrated product)"] --> D["decide<br/>(stub rule)"]
-    D --> T["trace assembler<br/>(validates)"] --> AD["AuditedDecision"]
+    PO --> M["missing info<br/>(ranked)"] --> CO["confidence<br/>(uncalibrated product)"] --> D["decide<br/>(verdict rules)"]
+    D --> T["trace assembler<br/>(from stored artifacts,<br/>+ summary, validates)"] --> AD["AuditedDecision"]
 ```
 
 Every stage implements `run(AuditContext) -> StageOutput`. The pipeline checks the
@@ -599,7 +640,8 @@ runs every check in §8.
 
 Dependency direction (enforced by `tests/test_architecture.py`):
 `core → nothing internal`; `plugins → core`; `sdk → core.contracts`;
-`api → core, plugins`; `evals → core, plugins`; `simulator → core.contracts`. None of
-`core`, `plugins`, `sdk`, `api`, `evals` may import `simulator`. Inside `core`,
+`api → core, plugins`; `cli → core, plugins`; `evals → core, plugins`;
+`simulator → core.contracts`. None of `core`, `plugins`, `sdk`, `api`, `cli`, `evals` may
+import `simulator`. Inside `core`,
 `core.verification`, `core.conflicts` and `core.policy` hold the logic and never import
 `core.engine`; the stages that run them live in `core/engine/stages/`.

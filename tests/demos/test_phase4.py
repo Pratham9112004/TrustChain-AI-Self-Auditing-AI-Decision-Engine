@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.contracts import BlockerCode, Decision
+from core.contracts import BlockerCode, VerdictCode
 from demos import phase4_policy as demo
 
 
@@ -43,8 +43,13 @@ def test_the_thin_file_report_is_ranked_by_what_it_would_clear(results):
     assert not any(m.unblocks for m in items)
 
 
-def test_both_cases_escalate_with_the_stub_decider(results):
-    assert {r.decision for r in results.values()} == {Decision.ESCALATE_TO_HUMAN}
+def test_the_forbidden_hard_pull_blocks_case_a_and_the_thin_file_escalates(results):
+    a, b = results["A"], results["B"]
+    assert a.verdict is VerdictCode.BLOCK and not a.may_execute
+    deny = [x for x in a.trace.verdict.blockers if x.code is BlockerCode.POLICY_DENY]
+    assert deny, "case A must be blocked by a violated hard rule"
+    assert b.verdict is VerdictCode.ESCALATE_TO_HUMAN
+    assert all(x.level.value == "escalate" for x in b.trace.verdict.blockers)
 
 
 def test_main_prints_both_cases_and_exits_zero(capsys):

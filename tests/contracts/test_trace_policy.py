@@ -20,9 +20,8 @@ from tests.contracts.builders import build, expect_invalid
 
 
 def escalate_with(trace: dict[str, Any], *blockers: tuple[str, str]) -> None:
-    v = trace["verdict"]
-    v["decision"] = "escalate_to_human"
-    v["blockers"] = [{"code": c, "subject": s} for c, s in blockers]
+    """List the blockers; ``seal`` derives the verdict code from them."""
+    trace["verdict"]["blockers"] = [{"code": c, "subject": s} for c, s in blockers]
 
 
 def replace_rule(trace: dict[str, Any], **rule: Any) -> None:
@@ -99,7 +98,7 @@ def test_required_evidence_fails_without_claims(minimal):
 def test_required_evidence_is_never_not_evaluable(minimal):
     replace_rule(minimal, kind="required_evidence", field="x.amount")
     not_evaluable(minimal)
-    escalate_with(minimal, ("policy_escalate", "pr_max_x"))
+    escalate_with(minimal, ("policy_not_evaluable", "pr_max_x"))
     expect_invalid(minimal, "a required-evidence rule always passes or fails")
 
 
@@ -243,7 +242,7 @@ def missing(minimal) -> dict[str, Any]:
     not_evaluable(minimal)
     minimal["missing_info"] = [MI("mi_x")]
     minimal["steps"][3]["outputs"].append("mi_x")
-    escalate_with(minimal, ("policy_escalate", "pr_max_x"), ("blocking_missing_info", "mi_x"))
+    escalate_with(minimal, ("policy_not_evaluable", "pr_max_x"), ("blocking_missing_info", "mi_x"))
     return minimal
 
 

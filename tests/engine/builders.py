@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -19,7 +20,15 @@ from core.contracts import (
     ToolCall,
     content_hash,
 )
-from core.engine import AuditContext, InMemoryEvidenceStore, default_pipeline
+from core.engine import (
+    ARTIFACT_SLOTS,
+    ArtifactRecord,
+    AuditContext,
+    InMemoryArtifactStore,
+    InMemoryEvidenceStore,
+    default_pipeline,
+)
+from core.engine.artifacts import INPUTS_STAGE, step_slot
 from core.engine.pipeline import component_versions
 from core.engine.stages import default_stages
 
@@ -141,6 +150,27 @@ def context(
         clock=fixed_clock,
         **artifacts,
     )
+
+
+def stored(ctx: AuditContext) -> AuditContext:
+    """``ctx`` with its inputs, artifacts and steps written to a fresh artifact store, as
+    the pipeline would have, so the trace assembler can run on it directly."""
+    artifacts = InMemoryArtifactStore()
+    receipts: dict[str, str] = {}
+
+    def keep(seq: int, stage: str, slot: str, value: Any) -> None:
+        record = ArtifactRecord.of(ctx.run_id, seq, stage, slot, value)
+        artifacts.put(record)
+        receipts[slot] = record.content_hash
+
+    for slot in ("proposal", "policy_rules", "component_versions", "self_consistency"):
+        keep(0, INPUTS_STAGE, slot, getattr(ctx, slot))
+    for slot in sorted(ARTIFACT_SLOTS - {"trace"}):
+        if (value := getattr(ctx, slot)) is not None:
+            keep(1, "test", slot, value)
+    for step in ctx.steps:
+        keep(step.order, "test", step_slot(step.order), step)
+    return replace(ctx, artifacts=artifacts, receipts=receipts)
 
 
 def pipeline(s: InMemoryEvidenceStore | None = None, rules: Iterable[PolicyRule] = ()):

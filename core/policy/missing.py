@@ -45,6 +45,7 @@ from core.contracts import (
     BasePolicyRule,
     ClaimVerification,
     Conflict,
+    Decision,
     IdPrefix,
     MissingImpact,
     MissingInfo,
@@ -145,6 +146,7 @@ def missing_information(
     unresolved_refs: Iterable[str],
     pack: VerificationPack | None,
     proposal_hash: str,
+    proposed_decision: Decision,
 ) -> tuple[MissingInfo, ...]:
     """The ranked missing items (rank 1 = the item that would change the verdict most)."""
     by_rule = {r.rule_id: r for r in results}
@@ -180,6 +182,7 @@ def missing_information(
         )
 
     blockers = finding_blockers(
+        proposed_decision=proposed_decision,
         policy_results=results,
         conflicts=conflicts,
         missing_info=draft,

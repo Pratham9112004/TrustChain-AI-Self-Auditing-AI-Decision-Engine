@@ -50,7 +50,8 @@
         "correct_deny",
         "false_approve",
         "false_deny",
-        "escalated"
+        "escalated",
+        "blocked"
       ],
       "title": "DecisionCorrectness",
       "type": "string"

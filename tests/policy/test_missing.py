@@ -84,6 +84,7 @@ def audit(case: Case, rules=LOAN_RULES, pack=PACK):
         unresolved_refs=(),
         pack=pack,
         proposal_hash=HASH,
+        proposed_decision=case.decision,
     )
     return {r.rule_id: r for r in results}, items
 
@@ -262,6 +263,7 @@ def test_another_blocker_keeps_an_item_from_unblocking():
         unresolved_refs=("ev_ghost",),
         pack=PACK,
         proposal_hash=HASH,
+        proposed_decision=case.decision,
     )
     assert not income.unblocks
 

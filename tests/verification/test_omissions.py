@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from core.contracts import BlockerCode, Claim, Decision, StepKind
+from core.contracts import BlockerCode, Claim, StepKind, VerdictCode
 from core.graph import build_graph
 from core.verification.omissions import detect_omissions
 from tests.verification.builders import EXPENSE, PACKS, RECEIPT, RECORDS, audit, case, clm, total
@@ -41,7 +41,7 @@ def test_an_always_material_field_the_agent_left_out_is_an_omission_and_blocks()
     (obs_id,) = om.observation_ids
     assert next(o for o in t.observations if o.id == obs_id).value == 18.0
     assert ("material_omission", om.id) in {b.key for b in t.verdict.blockers}
-    assert result.decision is Decision.ESCALATE_TO_HUMAN
+    assert result.verdict is VerdictCode.ESCALATE_TO_HUMAN
 
 
 def test_a_conditionally_material_field_counts_only_when_the_condition_holds():

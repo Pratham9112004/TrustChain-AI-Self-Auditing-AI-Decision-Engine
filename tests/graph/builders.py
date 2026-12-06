@@ -49,10 +49,7 @@ def contradicted_trace() -> AuditTrace:
     t = minimal_trace_dict()
     t["proposal"]["claims"][0]["value"] = 11
     t["verifications"][0].update(status="contradicted", explanation="Evidence says 10, not 11.")
-    vd = t["verdict"]
-    vd.update(
-        decision="escalate_to_human", blockers=[{"code": "claim_contradicted", "subject": "cv_x"}]
-    )
+    t["verdict"]["blockers"] = [{"code": "claim_contradicted", "subject": "cv_x"}]
     return build(t)
 
 
@@ -95,8 +92,5 @@ def conflict_trace(
         step("step_6", 6, "decide", ["step_5", "cv_x"], ["vd_1"]),
     ]
     if not resolved:
-        t["verdict"].update(
-            decision="escalate_to_human",
-            blockers=[{"code": "unresolved_conflict", "subject": "cf_xy"}],
-        )
+        t["verdict"]["blockers"] = [{"code": "unresolved_conflict", "subject": "cf_xy"}]
     return build(t)

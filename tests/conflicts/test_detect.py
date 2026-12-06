@@ -17,7 +17,7 @@ from core.conflicts.detect import (
     softmax,
     split_into_sides,
 )
-from core.contracts import BlockerCode, finding_blockers
+from core.contracts import BlockerCode, Decision, finding_blockers
 from core.evidence.reliability import SourceRegistry
 from core.verification.pack import VerificationPack
 from tests.policy.builders import HASH, REGISTRY, Case
@@ -76,6 +76,7 @@ def test_unresolved_conflict_when_the_reliability_margin_is_not_clear():
     assert "margin 0.38 < 0.5: unresolved" in cf.description
     assert cf.description.startswith("x.amount: db says 400.0 EUR (share 0.69); receipt says")
     blockers = finding_blockers(
+        proposed_decision=Decision.APPROVE,
         policy_results=(),
         conflicts=(cf,),
         missing_info=(),
@@ -218,6 +219,7 @@ def test_an_agent_claim_on_the_losing_side_of_a_resolved_conflict_blocks():
     (cf,) = detect(case)
     assert cf.resolved and "clm_x" in cf.rejected_claim_ids
     blockers = finding_blockers(
+        proposed_decision=Decision.APPROVE,
         policy_results=(),
         conflicts=(cf,),
         missing_info=(),

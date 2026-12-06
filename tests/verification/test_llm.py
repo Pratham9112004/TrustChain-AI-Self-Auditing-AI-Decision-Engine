@@ -340,3 +340,26 @@ def test_an_audit_with_llm_answers_replays_identically_from_the_cache(db):
     second = audit(c, free_text=LLMEntailmentVerifier(replay)).trace
     assert second.replay_view() == first.replay_view()
     assert changed.requests == [] and replay.hits == 1
+
+
+def test_mock_llm_can_key_answers_by_any_request_tag():
+    from core.verification.llm import MockLLM
+    from core.verification.llm.provider import LLMMessage, LLMRequest
+
+    mock = MockLLM({"trc_1": {"summary": "s"}}, key_tag="trace", default="nope")
+
+    def ask(**tags):
+        return mock.complete(
+            LLMRequest(
+                purpose="p",
+                prompt_version="v1",
+                system="s",
+                messages=(LLMMessage(role="user", content="c"),),
+                max_tokens=10,
+                tags=tags,
+            )
+        ).text
+
+    assert ask(trace="trc_1", claim="clm_1") == '{"summary": "s"}'
+    assert ask(claim="trc_1") == "nope"  # keyed by the trace tag only
+    assert len(mock.requests) == 2

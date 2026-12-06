@@ -11,7 +11,8 @@
     "extractor": "structured@0.4.0",
     "risk_model": "risk_baseline@0.0.0-example",
     "llm": null,
-    "source_priors": "priors@example"
+    "source_priors": "priors@example",
+    "summarizer": "template_summary@1.0.0"
   },
   "run": {
     "run_id": "run_7c1e9a2b5d3f4e60",
@@ -466,13 +467,16 @@
     "id": "vd_app_2026_0042",
     "proposal_id": "prop_underwriter_0042",
     "proposed_decision": "approve",
-    "decision": "escalate_to_human",
+    "code": "escalate_to_human",
     "blockers": [
-      {"code": "policy_escalate", "subject": "pr_employment_status"},
+      {"code": "policy_not_evaluable", "subject": "pr_employment_status"},
       {"code": "unresolved_conflict", "subject": "cf_income"},
       {"code": "blocking_missing_info", "subject": "mi_employment_status"},
       {"code": "unresolved_reference", "subject": "ev_employer_letter"},
       {"code": "low_confidence", "subject": null}
+    ],
+    "warnings": [
+      {"code": "claim_unsupported", "subject": "cv_employment"}
     ],
     "confidence": {
       "overall": 0.321502,
@@ -520,10 +524,17 @@
       "calibration": "uncalibrated"
     },
     "rationale": {
-      "text": "Escalated to a human reviewer. Paystub income [obs_salary] is 41% higher than the income implied by payroll deposits [obs_income_from_bank], and this conflict [cf_income] is unresolved. Employment status could not be established [mi_employment_status]: the agent's only citation for it does not exist [cv_employment]. Confidence 0.32 (uncalibrated) is below the 0.70 threshold.",
+      "text": "Verdict ESCALATE_TO_HUMAN. Paystub income [obs_salary] is 41% higher than the income implied by payroll deposits [obs_income_from_bank], and this conflict [cf_income] is unresolved. Employment status could not be established [mi_employment_status]: the agent's only citation for it does not exist [cv_employment]. Confidence 0.32 (uncalibrated) is below the 0.70 threshold.",
       "cited_ids": ["obs_salary", "obs_income_from_bank", "cf_income", "mi_employment_status", "cv_employment"],
       "generator": "template",
       "generator_version": "1.0.0"
     }
+  },
+  "summary": {
+    "text": "The agent proposed to approve case APP-2026-0042 [prop_underwriter_0042], and the verdict is ESCALATE_TO_HUMAN [vd_app_2026_0042]. Some policy rules could not be evaluated [pr_employment_status]. Sources disagree and the disagreement could not be settled [cf_income]. Information the policy requires is missing [mi_employment_status]. The agent cited 1 record(s) that do not exist in this case (ev_employer_letter) [prop_underwriter_0042]. Some agent claims could not be established from their citations [cv_employment]. Confidence is 0.32 (uncalibrated score), below the threshold of 0.70 [vd_app_2026_0042].",
+    "cited_ids": ["prop_underwriter_0042", "vd_app_2026_0042", "pr_employment_status", "cf_income", "mi_employment_status", "cv_employment"],
+    "generator": "template",
+    "generator_version": "1.0.0",
+    "fallback_reason": null
   }
 }

@@ -12,7 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-INTERNAL = {"core", "plugins", "sdk", "api", "simulator", "demos", "tests", "evals"}
+INTERNAL = {"core", "plugins", "sdk", "api", "cli", "simulator", "demos", "tests", "evals"}
 
 #: What each package may import from the project (prefix match on dotted module names).
 ALLOWED: dict[str, set[str]] = {
@@ -24,6 +24,8 @@ ALLOWED: dict[str, set[str]] = {
     "sdk": {"core.contracts", "sdk"},
     # The service wires core and plugins together.
     "api": {"core", "plugins", "api"},
+    # Operator tools (verify the log, replay audits) wire core and the shipped plugins.
+    "cli": {"core", "plugins", "cli"},
     # Offline evaluations run the auditor on labelled data; they never see the simulator.
     "evals": {"core", "plugins", "evals"},
     # The simulator emits contract objects; nothing may import it (it holds ground truth).
@@ -74,6 +76,16 @@ def test_checker_catches_violations():
     [
         "core/contracts",
         "core/engine/stages",
+        "core/engine/artifacts.py",
+        "core/contracts/summary.py",
+        "core/explain/template.py",
+        "core/explain/llm.py",
+        "core/ledger/log.py",
+        "core/replay/replay.py",
+        "cli/main.py",
+        "cli/catalog.py",
+        "demos/phase6_verdict.py",
+        "docs/PHASE6_DECISIONS.md",
         "core/evidence/adapter.py",
         "core/evidence/sql_store.py",
         "core/evidence/reliability.py",
@@ -132,10 +144,13 @@ def test_repository_layout(path):
     assert (ROOT / path).exists(), f"missing {path}"
 
 
-@pytest.mark.parametrize("package", ["core.verification", "core.conflicts", "core.policy"])
+@pytest.mark.parametrize(
+    "package",
+    ["core.verification", "core.conflicts", "core.policy", "core.explain", "core.ledger"],
+)
 def test_audit_logic_never_loads_the_engine(package):
-    """Verification, conflict and policy logic only; the engine's stages import them,
-    never the reverse.
+    """Verification, conflict, policy, summary and log logic only; the engine's stages
+    import them, never the reverse.
 
     Checked in a fresh interpreter, so a type-checking-only import is allowed but a
     runtime one (which once caused a circular import) is not.

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx2
 
-from core.contracts import Decision
+from core.contracts import VerdictCode
 from demos.mock_agent import propose
 from sdk import HttpAuditor, audited
 
@@ -81,7 +81,7 @@ def test_documented_api_server_serves_audits():
     with uvicorn_server("api.app:app") as url, HttpAuditor(url) as auditor:
         assert httpx2.get(f"{url}/openapi.json").status_code == 200
         result = audited(auditor)(propose)()
-    assert result.decision is Decision.ESCALATE_TO_HUMAN
+    assert result.verdict is VerdictCode.ESCALATE_TO_HUMAN
     # this server has an empty store, so even the real receipt does not resolve
     assert result.trace.unresolved_refs == ("ev_manager_email", "ev_receipt_total")
 

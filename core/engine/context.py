@@ -7,7 +7,7 @@ can change or remove what an earlier stage produced.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -29,6 +29,7 @@ from core.contracts import (
     Source,
     Verdict,
 )
+from core.engine.artifacts import ArtifactStore, InMemoryArtifactStore
 from core.engine.store import EvidenceStore
 from core.evidence.reliability import SourceRegistry
 from core.policy.pack import PolicyPack
@@ -89,6 +90,11 @@ class AuditContext:
 
     # ---- the reasoning path; only the pipeline appends to it
     steps: tuple[AuditStep, ...] = ()
+
+    # ---- where the pipeline stores every input and artifact as it is produced (ADR-033)
+    artifacts: ArtifactStore = field(default_factory=InMemoryArtifactStore)
+    #: slot -> content hash taken when the pipeline stored it; only the pipeline adds to it
+    receipts: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def case_id(self) -> str:
