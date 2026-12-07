@@ -36,7 +36,7 @@ and a plain-language summary whose every sentence cites the trace:
 
 ```
 proposal → evidence used → observations → claim verifications → conflicts / missing info
-         → policy results → confidence → verdict → outcome → (later) error attribution
+         → policy results → confidence → verdict → outcome → error attribution
 ```
 
 The trace is not written after the fact. Each record in it is produced by deterministic
@@ -260,6 +260,8 @@ classDiagram
     class ErrorAttribution {
       id: ea_
       trace_id
+      verdict_game
+      proposal_game
       causes
     }
 
@@ -297,7 +299,7 @@ classDiagram
 | `ConfidenceBreakdown` | How sure the auditor is that the *proposed* decision is correct: an overall score, its `method`, every component with its weight and refs, the source reliabilities used, and `calibration` (`uncalibrated` until outcomes calibrate it; only then is it a probability; ADR-029). |
 | `Verdict` | The ruling on the proposed action: gate code, blockers, warnings, confidence, rationale (ADR-032). |
 | `AuditTrace` | The bundle of all the above for one audit, plus the reasoning path (`AuditStep`s), any self-consistency samples (re-runs of the agent: ID, hash, decision; ADR-030) and the plain-language `AuditSummary` (cited node IDs, generator, fallback reason; ADR-034). |
-| `Outcome`, `ErrorAttribution` | Later, append-only records: what happened, and who was to blame. |
+| `Outcome`, `ErrorAttribution` | Later, append-only records: what happened, and why it went wrong: the counterfactual replays (coalitions) and the Shapley shares they give, per cause (ADR-041). |
 
 ## 5. IDs and cross-references
 
@@ -540,9 +542,9 @@ cross-references, so full validation needs the Python models:
   predicted target, plus optionally revealed true facts.
 - **ErrorAttribution** judges both parties: `proposal_correctness` and
   `verdict_correctness`. Comparing them measures what the auditor adds (bad proposals
-  caught) and what it costs (good proposals blocked). Blame is split over graph nodes in
-  categories that each belong to a party (agent, source, auditor, policy, unknown) and
-  may only point at matching node kinds; weights sum to 1.
+  caught) and what it costs (good proposals blocked). Blame is split over the brief's
+  seven causes, each belonging to a party (source, auditor, policy, agent, chance) and
+  pointing only at matching node kinds; weights per concern sum to 1 (see 9.1).
 - Both records are append-only and linked by `trace_id`; a trace never changes after the
   verdict (ADR-009). Learned parameters are published as new versions, so every past
   verdict stays replayable.
@@ -558,6 +560,35 @@ cross-references, so full validation needs the Python models:
   after and the triggering outcomes, recomputed when loaded, and logged in the
   hash-chained audit log. The calibrated probability is attached to the
   `AuditedDecision`, outside the trace; the gate still uses the raw score.
+
+### 9.1 Error attribution (Phase 8, ADR-041 to ADR-044)
+
+Full log in [PHASE8_DECISIONS.md](PHASE8_DECISIONS.md); evidence in the
+[planted-cause report](reports/phase8_attribution.md).
+
+```mermaid
+flowchart LR
+    J["Judged audit<br/>(regret > 0 or wrong proposal)"] --> F{"Replay unchanged<br/>= stored verdict?"}
+    F -- no --> S["skipped (wrong pipeline)"]
+    F -- yes --> P["Candidate interventions<br/>evidence:src · missing:field<br/>policy (admissible variant)<br/>threshold (calibrated gate) · agent"]
+    P --> G["Every subset replayed<br/>(≤ 6 players, ≤ 64 replays,<br/>partial re-run from the first<br/>stage each change touches)"]
+    G --> SH["Exact Shapley shares of<br/>regret removed; residual = noise"]
+    SH --> R["ErrorAttribution<br/>(recomputes itself) → log"]
+    R --> A["Report by cause, source, agent<br/>+ recommendations (advisory)"]
+```
+
+- **Regret** is the unit: 1 for an executed wrong decision, 0.5 for a needless block,
+  0.1 for a needless escalation (per domain, `plugins/attribution/`); escalations a
+  hard rule mandates are not errors.
+- **Interventions** are made through the pipeline's own inputs: excerpts rewritten via
+  the verification pack's field map, rule sets with one rule changed, the confidence
+  threshold, the proposal. The verdict of each replay comes from the same stages that
+  made the original one.
+- **Policy variants** count only if admissible on the *other* judged audits (expected
+  regret in a simulator, realized regret with a z test in production).
+- **Reference modes:** `simulator_truth` (all true facts, true probabilities, agent
+  replay hook and a reference agent; lives in `demos/`, never in core) and `production`
+  (only revealed facts; agent errors read from the trace).
 
 ## 10. Determinism, replay and the audit log
 
@@ -595,6 +626,7 @@ core/contracts/      ✅ Phase 0: Pydantic contracts, ID scheme, hashing, schema
                         Phase 6: gate verdict, warnings, decide_verdict(), AuditSummary
                         Phase 7: OutcomeReport, FeedbackRecord, BetaState, calibration
                         math + CalibrationModel, LedgerEntry, CalibratedConfidence
+                        Phase 8: ErrorAttribution (games, coalitions, causes), regret
 core/engine/         ✅ Phase 1: staged pipeline, AuditContext, case-scoped evidence store;
                         Phase 6: per-stage artifact store (memory / SQLite)
 core/engine/stages/  ⏳ real: resolve (+ case-file sweep), observe, verify, omissions,
@@ -607,6 +639,8 @@ core/ledger/         ✅ Phase 6: hash-chained audit log, verify_log; Phase 7: f
 core/feedback/       ✅ Phase 7: outcome adapter protocol, source checks, LearningLoop
                         (Beta reliability with forgetting, rolling calibration, ledger)
 core/replay/         ✅ Phase 6: replay from a trace, divergence report
+core/attribution/    ✅ Phase 8: counterfactual runner, policy variants + backtest, Shapley
+                        engine (truth / production references), store, reports
 core/verification/   ✅ Phase 3: packs, matchers, observations + derivations, layered
                         verifier, omissions, LLM layer (provider, cache, MockLLM,
                         citation validator, entailment), lexical baseline
@@ -623,25 +657,29 @@ plugins/source_priors ✅ Phase 2: Beta priors per source type (expense.yaml; Ph
 plugins/verification_packs ✅ Phase 3: expense.yaml, loan.yaml (field maps, tolerances, materiality)
 plugins/llm          ✅ Phase 3: AnthropicProvider (optional [llm] extra)
 plugins/outcomes     ✅ Phase 7: loan_repayment, revealed_decision outcome adapters
+plugins/attribution  ✅ Phase 8: regret costs, variant families, admissibility (loan, expense)
 sdk/                 ✅ Phase 1: @audited, InProcessAuditor, HttpAuditor (imports only core.contracts);
                         Phase 5: @audited(samples=N) re-runs for self-consistency
 api/                 ✅ Phase 1: FastAPI app, POST /audit, GET /health;
                         Phase 5: POST /audit/sampled; Phase 6: with a repository, every
                         audit stored and logged, GET /traces/{id}, GET /log/verify;
                         Phase 7: POST /outcome, GET /learning/*, learned reliability +
-                        calibrated confidence on every audit
-cli/                 ✅ Phase 6: python -m cli verify / replay (Phase 7: learned priors)
+                        calibrated confidence on every audit; Phase 8: /attribution/*
+cli/                 ✅ Phase 6: python -m cli verify / replay (Phase 7: learned priors);
+                        Phase 8: attribute (--save, --report, --verify)
 demos/               ✅ Phase 1: mock agent + skeleton demo; Phase 2: evidence-layer demo;
                         Phase 3: claim-verification demo; Phase 4: policy demo;
                         Phase 5: confidence demo; Phase 6: verdict + log + replay demo;
-                        Phase 7: longitudinal learning run + generated report
+                        Phase 7: longitudinal learning run + generated report;
+                        Phase 8: loan agents (+ a buggy version), planted-cause run
 evals/               ✅ Phase 3: labelled claim-verification set, runner, generated report
-simulator/           ✅ Phase 7: loan world with hidden ground truth, a degrading source
+simulator/           ✅ Phase 7: loan world with hidden ground truth, a degrading source;
+                        Phase 8: planted-cause loan world (risk cliff, hidden risk)
 frontend/            ⏳ trace and evidence-graph viewer
-docs/                ✅ this file, DECISIONS.md, PHASE4/5/6/7_DECISIONS.md, schemas/, examples/,
+docs/                ✅ this file, DECISIONS.md, PHASE4/5/6/7/8_DECISIONS.md, schemas/, examples/,
                         reports/
 tests/               ✅ contracts, engine, evidence, verification, conflicts, policy, confidence, evals,
-                        feedback, simulator,
+                        feedback, attribution, simulator,
                         explain, ledger, replay, graph, plugins, storage, sdk, api, cli, demos,
                         layout and dependency rules
 ```

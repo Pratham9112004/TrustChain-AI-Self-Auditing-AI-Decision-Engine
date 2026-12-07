@@ -809,3 +809,68 @@ checks on load; a calibration entry is re-fitted from its stored training window
 its ECE values recomputed. Current learned state is read back from the latest entries.
 **Rejected.** *A mutable "current parameters" table:* a second copy that can drift.
 **Consequences.** `verify_log` re-checks every update. A calibration entry is ~20 KB.
+
+## ADR-041: Error attribution is a Shapley game over counterfactual replays
+
+**Context.** The brief asks why each wrong audit was wrong: BAD_EVIDENCE,
+MISSING_EVIDENCE, UNRESOLVED_CONFLICT, POLICY_GAP, AGENT_REASONING_ERROR,
+MISCALIBRATION or IRREDUCIBLE_NOISE, aggregated by cause and source.
+**Decision.** Each candidate cause is an *intervention* on the stored audit's inputs: a
+source's wrong excerpt replaced by the revealed value, a missing field supplied, an
+admissible policy variant, the threshold that gates on the calibrated probability, the
+reference agent. The audit is re-run from the earliest stage the change touches, for
+every subset of the interventions (at most 6, so 64 replays), and each intervention's
+exact Shapley value of the regret it removes is its share; what remains with all of
+them applied is IRREDUCIBLE_NOISE. Regret: 1 for an executed wrong decision, 0.5 for a
+needless block, 0.1 for a needless escalation (per domain), 0 for an escalation the
+policy mandates. A wrong proposal gets a second game (agent re-run) or, without a
+replay hook, rules read from the trace. The brief's seven causes are the categories;
+a detail code says which variant of each. The record recomputes its own causes from
+its coalition table.
+**Rejected.** *A rule cascade* ("first check evidence, then policy..."): order-dependent
+and silent on joint causes. *An LLM judge:* not independent, not replayable.
+*Sampling Shapley:* unnecessary at six players.
+**Consequences.** 140 planted probes are recovered (truth and production mode, top cause
+accuracy 1.00; see the Phase 8 report). Up to 64 replays per audit; joint defects split
+weight, which makes "the" cause less meaningful.
+
+## ADR-042: Attribution settings apart from policy packs; variants come from the pack
+
+**Context.** Regret costs and how policy variants are tried are domain choices, but they
+never change a verdict.
+**Decision.** `plugins/attribution/<domain>.yaml` holds regret costs, variant families
+(relative threshold moves, guards for material fields no rule reads, on_missing and soft
+rules hardened) and admissibility settings. Variants are generated from the policy and
+verification packs, one rule at a time.
+**Rejected.** *Costs inside the policy pack:* changing a cost would change the pack
+version and with it every trace ID.
+**Consequences.** A policy gap is only found among the generated one-rule variants.
+
+## ADR-043: Two reference modes: simulator truth and the production approximation
+
+**Context.** A simulator knows every true fact, the true probability that a decision is
+right, and can re-run the agent; a deployment knows what the outcome revealed.
+**Decision.** `simulator_truth` uses all true facts, *expected*-regret backtests and the
+agent replay hook plus a reference agent; `production` uses revealed facts,
+*realized*-regret backtests with a one-sided z test (at least 5 changed verdicts,
+z >= 1.645), and reads agent errors from the trace (a proposal that breaks a hard rule
+on its own evidence; a claim its own evidence contradicts). A policy variant is a
+player only if admissible on the history *without* the attributed case. The calibrated
+gate uses the model in force when the audit was decided (by audit-log order).
+**Rejected.** *Truth only:* undeployable. *Production only:* no ground truth to test on.
+**Consequences.** Production matches truth in the run because the simulated outcome
+reveals every relevant fact; when it does not (the omitted prior default), the error
+becomes noise. Selective labels (no outcome for denials) are not simulated.
+
+## ADR-044: Attributions are append-only, logged, recomputing and never applied
+
+**Context.** An attribution is evidence about the auditor; it must be auditable like the
+audit itself.
+**Decision.** Stored in an append-only `attributions` table and the hash-chained log;
+`verify_log` re-validates each. The ID covers trace, mode, method and settings versions
+and the judged-history size, so a later attribution on more outcomes is a new record
+and a repeat is a no-op. Recommendations are deterministic templates over the totals;
+nothing changes a policy, prior or threshold automatically.
+**Rejected.** *Overwriting with the latest attribution:* loses what was concluded when.
+**Consequences.** `cli attribute --verify` re-derives stored attributions made on the
+current history; older ones are reported as not comparable.

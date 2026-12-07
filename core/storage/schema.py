@@ -150,6 +150,21 @@ graph_edges = Table(
     ForeignKeyConstraint(["trace_id", "dst"], ["graph_nodes.trace_id", "graph_nodes.node_id"]),
 )
 
+# ------------------------------------------------------------------ error attributions
+
+#: Why a judged audit went wrong (ADR-044): one row per audit, reference mode and method
+#: version (the ID is derived from those). ``seq`` keeps the order they were recorded in.
+attributions = Table(
+    "attributions",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("seq", Integer, nullable=False, unique=True),
+    Column("trace_id", String, ForeignKey("traces.trace_id"), nullable=False, index=True),
+    Column("outcome_id", String, ForeignKey("outcomes.id"), nullable=False),
+    Column("mode", String, nullable=False),
+    Column("json", Text, nullable=False),
+)
+
 # ------------------------------------------------------------------ audit artifacts
 
 #: Every input and stage output of an audit run, as canonical JSON with its hash
@@ -201,7 +216,7 @@ llm_cache = Table(
 #: Tables whose rows are never changed or removed once written (ADR-035). The triggers
 #: are defence in depth: ``core.ledger.verify_log`` checks the bytes and does not rely
 #: on them.
-APPEND_ONLY = (audit_log, traces, outcomes, feedback, learning_ledger)
+APPEND_ONLY = (audit_log, traces, outcomes, feedback, learning_ledger, attributions)
 
 for _table in APPEND_ONLY:
     for _op in ("UPDATE", "DELETE"):

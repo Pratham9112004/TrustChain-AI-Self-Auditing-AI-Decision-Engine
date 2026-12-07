@@ -41,10 +41,12 @@ class LoanRepaymentAdapter:
         )
 
     def judge(self, trace: AuditTrace, outcome: Outcome) -> bool | None:
-        proposed = trace.proposal.proposed_decision
+        return self.judge_decision(trace.proposal.proposed_decision, outcome)
+
+    def judge_decision(self, decision: Decision, outcome: Outcome) -> bool | None:
         defaulted = outcome.actual is True
-        if proposed is Decision.APPROVE:
+        if decision is Decision.APPROVE:
             return not defaulted
-        if proposed is Decision.DENY:
+        if decision is Decision.DENY:
             return defaulted
         return None

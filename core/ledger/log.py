@@ -1,7 +1,7 @@
 """The append-only, hash-chained audit log (ADR-035).
 
-Every trace, outcome, feedback record and learning-ledger update stored in the audit
-database gets one log entry, written in the
+Every trace, outcome, feedback record, learning-ledger update and error attribution
+stored in the audit database gets one log entry, written in the
 same transaction as the record. An entry holds the hash of the record's exact stored
 bytes (``payload_hash``) and the hash of the entry before it (``prev_hash``); its own
 ``entry_hash`` covers all of that. So:
@@ -29,6 +29,7 @@ from sqlalchemy import Connection, func, insert, select
 
 from core.contracts import (
     AuditTrace,
+    ErrorAttribution,
     FeedbackRecord,
     LedgerEntry,
     Outcome,
@@ -47,6 +48,7 @@ class EntryKind(StrEnum):
     OUTCOME = "outcome"  # ref_id: outcome id; payload: outcomes.json
     FEEDBACK = "feedback"  # ref_id: feedback id; payload: feedback.json
     LEARNING = "learning"  # ref_id: ledger entry id; payload: learning_ledger.json
+    ATTRIBUTION = "attribution"  # ref_id: attribution id; payload: attributions.json
 
 
 #: The stored model of each entry kind, re-validated by ``verify_log``.
@@ -55,6 +57,7 @@ MODELS: dict[str, type[BaseModel]] = {
     EntryKind.OUTCOME.value: Outcome,
     EntryKind.FEEDBACK.value: FeedbackRecord,
     EntryKind.LEARNING.value: LedgerEntry,
+    EntryKind.ATTRIBUTION.value: ErrorAttribution,
 }
 
 
@@ -211,6 +214,10 @@ def verify_log(db: Database, expect_head: str | None = None) -> LogReport:
             EntryKind.LEARNING.value: {
                 r.id: r.json
                 for r in conn.execute(select(t.learning_ledger.c.id, t.learning_ledger.c.json))
+            },
+            EntryKind.ATTRIBUTION.value: {
+                r.id: r.json
+                for r in conn.execute(select(t.attributions.c.id, t.attributions.c.json))
             },
         }
     logged: dict[tuple[str, str], int] = {}

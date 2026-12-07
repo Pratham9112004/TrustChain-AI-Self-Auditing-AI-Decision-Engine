@@ -1,0 +1,29 @@
+# Attribution settings: consumer loan underwriting (ADR-042). Hand-set, like the priors.
+#
+# Regret is in units of one executed wrong decision. Escalations a hard rule mandates
+# (an agent may not deny on its own; loans above 50,000 USD) are not counted as errors.
+
+attribution: loan
+task_kinds: [loan_underwriting]
+description: What audit errors cost in lending, and how policy variants are tried.
+
+regret:
+  wrong_action: 1.0         # a bad loan made, or a good applicant turned away
+  needless_block: 0.5       # a right proposal stopped outright
+  needless_escalation: 0.1  # an underwriter's time on a case that needed none
+
+variants:
+  steps: [0.025, 0.05, 0.1]
+  loosen: true
+  material_guards: true
+  strengthen_missing: true
+  harden_soft: true
+
+admissibility:
+  min_gain: 1.0     # simulator: expected regret saved over the history
+  min_changed: 5    # production: verdicts the variant must change
+  z: 1.645          # production: one-sided 95% on regret saved per changed verdict
+
+recommendations:
+  min_cases: 3
+  min_share: 0.05

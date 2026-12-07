@@ -54,9 +54,9 @@ from core.engine.stages import default_stages
 from core.engine.store import EvidenceStore
 from core.evidence.reliability import SourceRegistry
 from core.explain import Summarizer
-from core.policy.pack import PolicyRegistry
+from core.policy.pack import PolicyPack, PolicyRegistry
 from core.verification.freetext import FreeTextVerifier
-from core.verification.pack import PackRegistry
+from core.verification.pack import PackRegistry, VerificationPack
 
 #: Version of the pipeline mechanics. The stage versions are appended as a fingerprint.
 AUDITOR_VERSION = "0.1.0"
@@ -187,6 +187,14 @@ class AuditPipeline:
             update={"source_priors": reliability.version}
         )
         return clone
+
+    def pack_for(self, task_kind: str) -> VerificationPack | None:
+        """The verification pack an audit of this task kind reads its evidence with."""
+        return self._packs.for_task(task_kind)
+
+    def policy_for(self, task_kind: str) -> PolicyPack | None:
+        """The policy pack an audit of this task kind is judged by, if any."""
+        return self._policies.for_task(task_kind) if self._policies is not None else None
 
     def versions_for(self, task_kind: str) -> ComponentVersions:
         """The component versions an audit of this task kind records (packs included)."""

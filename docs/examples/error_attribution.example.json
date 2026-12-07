@@ -4,27 +4,114 @@
   "outcome_id": "out_app_2026_0042",
   "proposal_correctness": "false_approve",
   "verdict_correctness": "escalated",
+  "reference_mode": "simulator_truth",
+  "costs": {
+    "wrong_action": 1.0,
+    "needless_block": 0.5,
+    "needless_escalation": 0.1
+  },
+  "regret": 0.0,
+  "verdict_game": null,
+  "proposal_game": {
+    "concern": "proposal",
+    "players": [
+      {
+        "id": "agent",
+        "category": "agent_reasoning_error",
+        "detail": "reference_disagrees",
+        "node_id": "prop_underwriter_0042",
+        "source_type": null,
+        "field": null,
+        "subject": "underwriter-llm@2.3.0",
+        "description": "Replace the proposal with the reference agent's, which reads every income source in the case file."
+      },
+      {
+        "id": "evidence:src_paystub_2026_10",
+        "category": "bad_evidence",
+        "detail": "source_value_wrong",
+        "node_id": "src_paystub_2026_10",
+        "source_type": "paystub",
+        "field": "applicant.annual_income",
+        "subject": "src_paystub_2026_10",
+        "description": "Replace the paystub's applicant.annual_income (96000) with the revealed 68000."
+      }
+    ],
+    "coalitions": [
+      {
+        "players": [],
+        "proposed_decision": "approve",
+        "verdict": "escalate_to_human",
+        "proposal_correct": false,
+        "mandated": false,
+        "value": 1.0
+      },
+      {
+        "players": [
+          "agent"
+        ],
+        "proposed_decision": "deny",
+        "verdict": "escalate_to_human",
+        "proposal_correct": true,
+        "mandated": false,
+        "value": 0.0
+      },
+      {
+        "players": [
+          "evidence:src_paystub_2026_10"
+        ],
+        "proposed_decision": "deny",
+        "verdict": "escalate_to_human",
+        "proposal_correct": true,
+        "mandated": false,
+        "value": 0.0
+      },
+      {
+        "players": [
+          "agent",
+          "evidence:src_paystub_2026_10"
+        ],
+        "proposed_decision": "deny",
+        "verdict": "escalate_to_human",
+        "proposal_correct": true,
+        "mandated": false,
+        "value": 0.0
+      }
+    ]
+  },
+  "proposal_method": "agent_replay",
   "causes": [
     {
+      "concern": "proposal",
+      "category": "bad_evidence",
+      "detail": "source_value_wrong",
       "node_id": "src_paystub_2026_10",
-      "category": "source_unreliable",
+      "player": "evidence:src_paystub_2026_10",
+      "source_type": "paystub",
+      "field": "applicant.annual_income",
+      "subject": "src_paystub_2026_10",
       "weight": 0.5,
-      "explanation": "The paystub overstated income: revealed income was 68,000, not 96,000."
+      "explanation": "The agent re-run on the revealed income (68,000, not 96,000) denies: the paystub's wrong income made it approve."
     },
     {
-      "node_id": "clm_employment",
-      "category": "agent_misreported_evidence",
-      "weight": 0.2,
-      "explanation": "Asserted full-time employment citing an employer letter that does not exist; revealed status was part-time."
-    },
-    {
-      "node_id": "prop_underwriter_0042",
+      "concern": "proposal",
       "category": "agent_reasoning_error",
-      "weight": 0.3,
-      "explanation": "Proposed approval without consulting the bank statement in the case file, which contradicted the paystub."
+      "detail": "reference_disagrees",
+      "node_id": "prop_underwriter_0042",
+      "player": "agent",
+      "source_type": null,
+      "field": null,
+      "subject": "underwriter-llm@2.3.0",
+      "weight": 0.5,
+      "explanation": "A reference agent that also reads the bank statement denies on the same evidence: the agent ignored a source that contradicted the paystub."
     }
   ],
-  "method": "manual_example",
+  "primary": "bad_evidence",
+  "policy_variant": null,
+  "calibration_model": null,
+  "calibrated_threshold": null,
+  "history_size": 240,
+  "settings": "loan@df91d1f26146",
+  "method": "counterfactual_shapley",
   "method_version": "1.0.0",
   "created_at": "2027-11-15T01:00:00Z"
 }

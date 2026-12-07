@@ -10,6 +10,11 @@
     GET  /learning/ledger?kind=&subject=  ->  200 [LedgerEntry]                [with learning]
     GET  /learning/reliability            ->  200 {registry, source_types}     [with learning]
     GET  /learning/calibration            ->  200 CalibrationModel | null      [with learning]
+    POST /attribution/run  body: {trace_ids?, save?} ->  200 {attributions, skipped, ...}
+                                                                           [with attribution]
+    GET  /attribution/report              ->  200 AttributionReport (stored)  [with attribution]
+    GET  /attribution/{trace_id}          ->  200 [ErrorAttribution], 404 if none stored
+                                                                           [with attribution]
     GET  /health
 
 With a ``GraphRepository`` (``create_app(pipeline, repository=...)``), every audit is
@@ -20,6 +25,12 @@ With a ``LearningLoop`` as well (``learning=...``, ADR-037), outcomes can be rep
 every audit weighs sources by the reliability learned so far (the pipeline is rebuilt
 with the loop's current registry), and each ``AuditedDecision`` carries the calibrated
 confidence when a calibration model is active.
+
+With attribution settings as well (``attribution=...``, ADR-041), judged audits can be
+attributed to causes in ``production`` mode: the facts the outcome revealed, realized-regret
+policy backtests, and the agent's errors read from the trace (a REST agent cannot be
+re-run). The pipeline each audit was made with is rebuilt from the stored reliability
+snapshot it names. Attributions never change a policy, a prior or a threshold.
 
 A malformed proposal, or a sample from another agent or task, gets 422 with the
 validation errors. If the auditor itself fails
@@ -38,8 +49,15 @@ from dataclasses import asdict
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Response
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
+from core.attribution import (
+    AttributionEngine,
+    AttributionRegistry,
+    AttributionStore,
+    ProductionReference,
+    build_report,
+)
 from core.contracts import (
     AuditedDecision,
     AuditRequest,
@@ -48,8 +66,10 @@ from core.contracts import (
     FeedbackResult,
     LedgerKind,
     OutcomeReport,
+    ReferenceMode,
 )
 from core.engine import AuditPipeline, InMemoryEvidenceStore, StageContractError, default_pipeline
+from core.evidence.reliability import SourceRegistry
 from core.feedback import DuplicateOutcomeError, LearningLoop
 from core.graph import GraphRepository
 from core.graph.persist import GraphStoreError
@@ -58,14 +78,24 @@ from core.ledger import verify_log
 log = logging.getLogger(__name__)
 
 
+class AttributionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    trace_ids: list[str] | None = None  # default: every judged audit
+    save: bool = True
+
+
 def create_app(
     pipeline: AuditPipeline | None = None,
     *,
     repository: GraphRepository | None = None,
     learning: LearningLoop | None = None,
+    attribution: AttributionRegistry | None = None,
 ) -> FastAPI:
     if learning is not None and repository is None:
         raise ValueError("learning from outcomes needs the repository the audits are stored in")
+    if attribution is not None and learning is None:
+        raise ValueError("error attribution needs the learning loop that judged the audits")
     base = pipeline or default_pipeline(InMemoryEvidenceStore())
     current = {"auditor": base}
 
@@ -168,6 +198,70 @@ def create_app(
         def calibration() -> Response:
             model = loop.calibration()
             body = "null" if model is None else model.model_dump_json()
+            return Response(content=body, media_type="application/json")
+
+    if attribution is not None:
+        assert learning is not None and repository is not None
+        repo, settings = repository, attribution
+        attributions = AttributionStore(repo)
+
+        def made_with(trace: AuditTrace) -> AuditPipeline:
+            """The pipeline that audited ``trace``: the base one, with the reliability
+            registry it names (a stored snapshot once learning has moved it)."""
+            version = trace.component_versions.source_priors
+            if version == base.component_versions.source_priors:
+                return base
+            if version is not None and version in SourceRegistry.stored_versions(repo.database):
+                return base.with_reliability(SourceRegistry.load(repo.database, version))
+            return base  # the engine's faithfulness check then skips the audit
+
+        def engine() -> AttributionEngine:
+            return AttributionEngine(
+                learning,
+                made_with,
+                settings=settings,
+                reference=ProductionReference(),
+                store=attributions,
+            )
+
+        def agents_of(trace_ids: list[str]) -> dict[str, str]:
+            out = {}
+            for tid in trace_ids:
+                p = repo.load_trace(tid).proposal
+                out[tid] = f"{p.agent_id}@{p.agent_version}"
+            return out
+
+        @app.post("/attribution/run")
+        def attribution_run(request: AttributionRequest) -> dict[str, Any]:
+            batch = engine().run(request.trace_ids, save=request.save)
+            return {
+                "attributions": [a.model_dump(mode="json") for a in batch.attributions],
+                "skipped": [asdict(s) for s in batch.skipped],
+                "correct": batch.correct,
+                "mandated": batch.mandated,
+                "stored": batch.stored,
+                "history": batch.history,
+            }
+
+        @app.get("/attribution/report")
+        def attribution_report() -> Response:
+            stored = attributions.all(ReferenceMode.PRODUCTION)
+            kinds = {repo.load_trace(a.trace_id).proposal.task.kind for a in stored}
+            rec = settings.for_task(kinds.pop()) if len(kinds) == 1 else settings.default
+            report = build_report(
+                stored,
+                agents=agents_of([a.trace_id for a in stored]),
+                reliability={t: s.mean for t, s in learning.states().items()},
+                settings=rec.recommendations,
+            )
+            return Response(content=report.model_dump_json(), media_type="application/json")
+
+        @app.get("/attribution/{trace_id}")
+        def attribution_of(trace_id: str) -> Response:
+            found = attributions.for_trace(trace_id)
+            if not found:
+                raise HTTPException(status_code=404, detail="no attribution stored for this trace")
+            body = "[" + ",".join(a.model_dump_json() for a in found) + "]"
             return Response(content=body, media_type="application/json")
 
     return app

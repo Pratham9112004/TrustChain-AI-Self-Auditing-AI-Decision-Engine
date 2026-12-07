@@ -171,6 +171,49 @@ class LearningLoop:
         assert latest[-1].calibration is not None
         return latest[-1].calibration.after
 
+    def calibration_models(self) -> dict[str, CalibrationModel]:
+        """Every calibration model the ledger ever recorded, by version."""
+        out: dict[str, CalibrationModel] = {}
+        for e in self.ledger(LedgerKind.CALIBRATION):
+            assert e.calibration is not None
+            out[e.calibration.after.version] = e.calibration.after
+        return out
+
+    def calibration_in_force(self) -> dict[str, CalibrationModel]:
+        """For each stored audit, the calibration model in force when it was decided: the
+        latest one the audit log recorded before the trace (for attribution).
+
+        The log's order, not timestamps: it is what the audit could have been shown, and a
+        simulator that compresses time keeps it. Audits decided before any model are left
+        out. (A feedback record names the model at *outcome* time instead, which may have
+        learned from later audits.)
+        """
+        by_entry = {
+            e.id: e.calibration.after
+            for e in self.ledger(LedgerKind.CALIBRATION)
+            if e.calibration is not None
+        }
+        out: dict[str, CalibrationModel] = {}
+        current: CalibrationModel | None = None
+        for entry in self._repo.log.entries():
+            if entry.kind == EntryKind.LEARNING.value and entry.ref_id in by_entry:
+                current = by_entry[entry.ref_id]
+            elif entry.kind == EntryKind.TRACE.value and current is not None:
+                out[entry.ref_id] = current
+        return out
+
+    @property
+    def repository(self) -> GraphRepository:
+        return self._repo
+
+    @property
+    def adapters(self) -> OutcomeAdapters:
+        return self._adapters
+
+    @property
+    def packs(self) -> PackRegistry:
+        return self._packs
+
     def calibrate(self, result: AuditedDecision) -> AuditedDecision:
         """``result`` with the current calibrated confidence attached, if a model is active."""
         model = self.calibration()

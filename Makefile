@@ -14,7 +14,7 @@ format:   ## Auto-fix lint + formatting
 test:     ## Every test
 	uv run pytest
 
-test-slow: ## Minutes-long regeneration checks (the Phase 7 longitudinal report)
+test-slow: ## Minutes-long regeneration checks (Phase 7 longitudinal, Phase 8 planted-cause reports)
 	uv run pytest -m slow
 
 coverage: ## Every test with line+branch coverage (fails under the threshold in pyproject)

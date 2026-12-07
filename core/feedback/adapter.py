@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Protocol, runtime_checkable
 
-from core.contracts import AuditTrace, IdPrefix, Outcome, OutcomeReport, make_id
+from core.contracts import AuditTrace, Decision, IdPrefix, Outcome, OutcomeReport, make_id
 
 
 class OutcomeAdapterError(ValueError):
@@ -29,6 +29,11 @@ class OutcomeAdapter(Protocol):
 
     def judge(self, trace: AuditTrace, outcome: Outcome) -> bool | None:
         """Was the proposed decision right? None if this adapter cannot judge it."""
+        ...
+
+    def judge_decision(self, decision: Decision, outcome: Outcome) -> bool | None:
+        """Would ``decision`` have been right, given this outcome? (For counterfactual
+        proposals, e.g. a reference agent's, ADR-041.) None if it cannot be judged."""
         ...
 
 

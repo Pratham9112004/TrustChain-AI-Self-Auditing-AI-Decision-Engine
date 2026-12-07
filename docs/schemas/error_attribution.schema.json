@@ -5,6 +5,15 @@
     "AttributedCause": {
       "additionalProperties": false,
       "properties": {
+        "concern": {
+          "$ref": "#/$defs/Concern"
+        },
+        "category": {
+          "$ref": "#/$defs/ErrorCategory"
+        },
+        "detail": {
+          "$ref": "#/$defs/CauseDetail"
+        },
         "node_id": {
           "anyOf": [
             {
@@ -15,14 +24,67 @@
               "type": "null"
             }
           ],
-          "description": "Graph node blamed (in the attributed trace); None only for UNATTRIBUTED.",
+          "default": null,
+          "description": "Graph node blamed (in the attributed trace), if any.",
           "title": "Node Id"
         },
-        "category": {
-          "$ref": "#/$defs/ErrorCategory"
+        "player": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The game player this share comes from; None otherwise.",
+          "title": "Player"
+        },
+        "source_type": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Type"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject"
         },
         "weight": {
-          "description": "Share of blame. Weights in one attribution sum to 1.",
+          "description": "Share of blame. Weights of one concern sum to 1.",
           "maximum": 1.0,
           "minimum": 0.0,
           "title": "Weight",
@@ -36,13 +98,141 @@
         }
       },
       "required": [
-        "node_id",
+        "concern",
         "category",
+        "detail",
         "weight",
         "explanation"
       ],
       "title": "AttributedCause",
       "type": "object"
+    },
+    "AttributionGame": {
+      "additionalProperties": false,
+      "description": "Every coalition of the players, replayed (2**n replays).",
+      "properties": {
+        "concern": {
+          "$ref": "#/$defs/Concern"
+        },
+        "players": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Player"
+          },
+          "maxItems": 6,
+          "title": "Players",
+          "type": "array"
+        },
+        "coalitions": {
+          "items": {
+            "$ref": "#/$defs/Coalition"
+          },
+          "minItems": 1,
+          "title": "Coalitions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "concern",
+        "coalitions"
+      ],
+      "title": "AttributionGame",
+      "type": "object"
+    },
+    "CauseDetail": {
+      "description": "The finer distinction inside a category.",
+      "enum": [
+        "source_value_wrong",
+        "field_absent",
+        "conflict_misresolved",
+        "conflict_unresolved",
+        "threshold_too_loose",
+        "threshold_too_strict",
+        "material_field_unguarded",
+        "missing_effect_too_weak",
+        "soft_rule_too_weak",
+        "decision_against_policy",
+        "misreported_evidence",
+        "reference_disagrees",
+        "score_overstated",
+        "score_understated",
+        "residual"
+      ],
+      "title": "CauseDetail",
+      "type": "string"
+    },
+    "Coalition": {
+      "additionalProperties": false,
+      "description": "One counterfactual replay: the interventions applied and how it ended.",
+      "properties": {
+        "players": {
+          "description": "Player IDs applied, sorted.",
+          "items": {
+            "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Players",
+          "type": "array"
+        },
+        "proposed_decision": {
+          "$ref": "#/$defs/Decision",
+          "description": "The (possibly re-run) proposal's decision."
+        },
+        "verdict": {
+          "$ref": "#/$defs/VerdictCode"
+        },
+        "proposal_correct": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Proposal Correct"
+        },
+        "mandated": {
+          "default": false,
+          "description": "Every blocker of the verdict is a mandating rule (forbidden action, required human approval): blocking or escalating a right proposal then costs nothing.",
+          "title": "Mandated",
+          "type": "boolean"
+        },
+        "value": {
+          "description": "Regret (verdict game) or 1 if wrong (proposal game).",
+          "minimum": 0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "players",
+        "proposed_decision",
+        "verdict",
+        "proposal_correct",
+        "value"
+      ],
+      "title": "Coalition",
+      "type": "object"
+    },
+    "Concern": {
+      "description": "Which judgement a cause explains.",
+      "enum": [
+        "verdict",
+        "proposal"
+      ],
+      "title": "Concern",
+      "type": "string"
+    },
+    "Decision": {
+      "description": "The three possible outputs. Abstaining is a first-class decision (principle 4).",
+      "enum": [
+        "approve",
+        "deny",
+        "escalate_to_human"
+      ],
+      "title": "Decision",
+      "type": "string"
     },
     "DecisionCorrectness": {
       "enum": [
@@ -57,20 +247,243 @@
       "type": "string"
     },
     "ErrorCategory": {
+      "description": "The seven causes an error is attributed to.",
       "enum": [
-        "agent_misreported_evidence",
-        "agent_reasoning_error",
-        "source_unreliable",
-        "extraction_error",
-        "verification_error",
-        "conflict_misresolved",
-        "missing_information",
+        "bad_evidence",
+        "missing_evidence",
+        "unresolved_conflict",
         "policy_gap",
-        "risk_model_error",
-        "confidence_miscalibrated",
-        "unattributed"
+        "agent_reasoning_error",
+        "miscalibration",
+        "irreducible_noise"
       ],
       "title": "ErrorCategory",
+      "type": "string"
+    },
+    "Estimator": {
+      "enum": [
+        "expected",
+        "realized"
+      ],
+      "title": "Estimator",
+      "type": "string"
+    },
+    "Player": {
+      "additionalProperties": false,
+      "description": "One intervention on the audit's inputs.",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "category": {
+          "$ref": "#/$defs/ErrorCategory"
+        },
+        "detail": {
+          "$ref": "#/$defs/CauseDetail"
+        },
+        "node_id": {
+          "anyOf": [
+            {
+              "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Node Id"
+        },
+        "source_type": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Type"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What was changed: a rule, a policy variant, a threshold.",
+          "title": "Subject"
+        },
+        "description": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "category",
+        "detail",
+        "description"
+      ],
+      "title": "Player",
+      "type": "object"
+    },
+    "ProposalMethod": {
+      "enum": [
+        "agent_replay",
+        "trace_rules"
+      ],
+      "title": "ProposalMethod",
+      "type": "string"
+    },
+    "ReferenceMode": {
+      "description": "What the attribution could see (ADR-043).",
+      "enum": [
+        "simulator_truth",
+        "production"
+      ],
+      "title": "ReferenceMode",
+      "type": "string"
+    },
+    "RegretCosts": {
+      "additionalProperties": false,
+      "description": "What each kind of audit error costs, in one unit (an executed wrong decision).\n\nA domain sets these in its attribution settings. An escalation is assumed to reach a\nperson who decides the case right; its cost is that person's time.",
+      "properties": {
+        "wrong_action": {
+          "default": 1.0,
+          "description": "A wrong decision executed.",
+          "exclusiveMinimum": 0,
+          "title": "Wrong Action",
+          "type": "number"
+        },
+        "needless_block": {
+          "default": 0.5,
+          "description": "A right proposal blocked.",
+          "minimum": 0,
+          "title": "Needless Block",
+          "type": "number"
+        },
+        "needless_escalation": {
+          "default": 0.1,
+          "description": "A right proposal sent to a person.",
+          "minimum": 0,
+          "title": "Needless Escalation",
+          "type": "number"
+        }
+      },
+      "title": "RegretCosts",
+      "type": "object"
+    },
+    "VariantBacktest": {
+      "additionalProperties": false,
+      "description": "A one-rule change to the policy, replayed over the outcome history.",
+      "properties": {
+        "variant": {
+          "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
+          "title": "Variant",
+          "type": "string"
+        },
+        "rule_id": {
+          "pattern": "^rule_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "detail": {
+          "$ref": "#/$defs/CauseDetail"
+        },
+        "description": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "estimator": {
+          "$ref": "#/$defs/Estimator"
+        },
+        "history": {
+          "description": "Judged audits it was replayed on.",
+          "minimum": 0,
+          "title": "History",
+          "type": "integer"
+        },
+        "changed": {
+          "description": "Audits whose verdict the variant changes.",
+          "minimum": 0,
+          "title": "Changed",
+          "type": "integer"
+        },
+        "gain": {
+          "description": "Regret saved over the history (negative: it costs).",
+          "title": "Gain",
+          "type": "number"
+        },
+        "z": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "One-sided test statistic (realized).",
+          "title": "Z"
+        },
+        "admissible": {
+          "title": "Admissible",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "variant",
+        "rule_id",
+        "detail",
+        "description",
+        "estimator",
+        "history",
+        "changed",
+        "gain",
+        "admissible"
+      ],
+      "title": "VariantBacktest",
+      "type": "object"
+    },
+    "VerdictCode": {
+      "description": "The auditor's ruling on the proposed action, from most to least permissive.",
+      "enum": [
+        "allow",
+        "allow_with_warnings",
+        "escalate_to_human",
+        "block"
+      ],
+      "title": "VerdictCode",
       "type": "string"
     }
   },
@@ -99,6 +512,51 @@
       "$ref": "#/$defs/DecisionCorrectness",
       "description": "Was the auditor's verdict right?"
     },
+    "reference_mode": {
+      "$ref": "#/$defs/ReferenceMode"
+    },
+    "costs": {
+      "$ref": "#/$defs/RegretCosts"
+    },
+    "regret": {
+      "description": "The verdict's realized regret (recomputed).",
+      "minimum": 0,
+      "title": "Regret",
+      "type": "number"
+    },
+    "verdict_game": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AttributionGame"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "proposal_game": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AttributionGame"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "proposal_method": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProposalMethod"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "causes": {
       "default": [],
       "items": {
@@ -107,8 +565,73 @@
       "title": "Causes",
       "type": "array"
     },
+    "primary": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ErrorCategory"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Largest verdict cause if the verdict cost regret, else largest proposal cause."
+    },
+    "policy_variant": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VariantBacktest"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The admissible variant the POLICY_GAP player applied, if any."
+    },
+    "calibration_model": {
+      "anyOf": [
+        {
+          "pattern": "^\\S{1,64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Calibration model in force when the audit was decided.",
+      "title": "Calibration Model"
+    },
+    "calibrated_threshold": {
+      "anyOf": [
+        {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Raw-score threshold equivalent to gating the calibrated probability.",
+      "title": "Calibrated Threshold"
+    },
+    "history_size": {
+      "description": "Judged audits the policy variants were tested on.",
+      "minimum": 0,
+      "title": "History Size",
+      "type": "integer"
+    },
+    "settings": {
+      "description": "Attribution settings version (costs, variants).",
+      "pattern": "^\\S{1,64}$",
+      "title": "Settings",
+      "type": "string"
+    },
     "method": {
-      "description": "Attribution algorithm, e.g. 'counterfactual_v1'.",
+      "description": "Attribution algorithm, e.g. 'counterfactual_shapley'.",
       "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
       "title": "Method",
       "type": "string"
@@ -130,6 +653,11 @@
     "outcome_id",
     "proposal_correctness",
     "verdict_correctness",
+    "reference_mode",
+    "costs",
+    "regret",
+    "history_size",
+    "settings",
     "method",
     "method_version",
     "created_at"

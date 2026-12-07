@@ -25,5 +25,5 @@ jobs:
           uv run ruff format --check .
       - name: Test with coverage (includes JSON Schema drift check; warnings are errors)
         run: uv run pytest --cov --cov-report=term-missing
-      - name: Slow checks (regenerate the Phase 7 longitudinal report and compare)
+      - name: Slow checks (regenerate the Phase 7 and Phase 8 reports and compare)
         run: uv run pytest -m slow

@@ -14,8 +14,9 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from core.contracts.attribution import ErrorAttribution
 from core.contracts.audited import AuditedDecision
-from core.contracts.feedback import ErrorAttribution, Outcome
+from core.contracts.feedback import Outcome
 from core.contracts.learning import FeedbackResult, LedgerEntry, OutcomeReport
 from core.contracts.proposal import DecisionProposal
 from core.contracts.trace import AuditTrace

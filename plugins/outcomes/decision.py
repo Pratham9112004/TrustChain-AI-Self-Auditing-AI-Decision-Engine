@@ -43,7 +43,9 @@ class RevealedDecisionAdapter:
         )
 
     def judge(self, trace: AuditTrace, outcome: Outcome) -> bool | None:
-        proposed = trace.proposal.proposed_decision
-        if proposed is Decision.ESCALATE_TO_HUMAN:
+        return self.judge_decision(trace.proposal.proposed_decision, outcome)
+
+    def judge_decision(self, decision: Decision, outcome: Outcome) -> bool | None:
+        if decision is Decision.ESCALATE_TO_HUMAN:
             return None
-        return proposed.value == outcome.actual
+        return decision.value == outcome.actual

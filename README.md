@@ -18,8 +18,9 @@ Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design decisions are in
 [docs/DECISIONS.md](docs/DECISIONS.md); the per-phase decision logs are
 [docs/PHASE4_DECISIONS.md](docs/PHASE4_DECISIONS.md),
 [docs/PHASE5_DECISIONS.md](docs/PHASE5_DECISIONS.md),
-[docs/PHASE6_DECISIONS.md](docs/PHASE6_DECISIONS.md) and
-[docs/PHASE7_DECISIONS.md](docs/PHASE7_DECISIONS.md).
+[docs/PHASE6_DECISIONS.md](docs/PHASE6_DECISIONS.md),
+[docs/PHASE7_DECISIONS.md](docs/PHASE7_DECISIONS.md) and
+[docs/PHASE8_DECISIONS.md](docs/PHASE8_DECISIONS.md).
 
 ## Deliverables
 
@@ -30,7 +31,7 @@ Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design decisions are in
 | 3 | Confidence mechanism | Decomposed and **uncalibrated** (`core/contracts/confidence.py`): claim support (LLM-only support at half credit), source reliability (noisy-OR over independent evidence bases, from the priors), optional agreement over re-runs of the agent (`@audited(samples=N)`, `POST /audit/sampled`), conflict, completeness and soft-rule flags, combined as a weighted product with per-domain weights and threshold in the policy pack. Every breakdown is labelled `uncalibrated`, and the trace recomputes every component and the overall. Tests move each component one at a time ([decision log](docs/PHASE5_DECISIONS.md)). **Calibrated from outcomes** (`core/contracts/calibration.py`): rolling window of the last 300 judged outcomes, no model below 30 (or 5 of either label), Platt below 150, isotonic from 150, shrunk toward the base rate; the calibrated probability is attached to the `AuditedDecision` as advisory, while the gate keeps the raw score the trace recomputes ([decision log](docs/PHASE7_DECISIONS.md)) |
 | 4 | Audit trail | Every audit emits a validated `AuditTrace` (JSON Schema + Pydantic) via SDK and `POST /audit`; the trace recomputes policy evidence, forbidden-rule findings, conflict shares and resolutions, the missing-information ranking, the confidence breakdown, blockers, warnings and the verdict code, so none of them can be narrated. The trace is assembled only from per-stage artifacts stored as they are produced (hash-checked). A plain-language summary cites trace nodes; an LLM summary is kept only if every citation, the verdict code and every blocker check out, else the template is used. Stored traces and outcomes are covered by an append-only, hash-chained audit log (`python -m cli verify`, tamper-tested), and any stored audit can be replayed from its trace alone with version checks and cached LLM answers (`python -m cli replay`). The API stores and logs audits when given a repository (`GET /traces/{id}`, `GET /log/verify`) |
 | 5 | Outcome feedback | `POST /outcome` with domain **outcome adapters** (`plugins/outcomes`: loan repayment, revealed decision); each outcome is linked to its stored audit, with predicted (raw score and the calibrated probability made *before* the outcome) next to actual. Revealed facts are checked against the auditor's per-source observations, and **source reliability** is a Beta posterior (hand-set prior + counts discounted per check) published as a new, replayable registry version. A **learning ledger** records every update with before/after and the triggering outcomes; entries recompute themselves on load and sit in the hash-chained log. A seeded longitudinal run (800 simulated loans, the credit bureau degrades at case 400) shows calibration error falling and the degrading source's reliability falling ([report](docs/reports/phase7_learning.md)). Agent reliability is not learned yet |
-| 6 | Error attribution | Contract defined (`ErrorAttribution` judging agent and auditor, party/node-kind rules); attribution logic not built |
+| 6 | Error attribution | Every judged audit that cost regret (1 wrong action, 0.5 needless block, 0.1 needless escalation; escalations the policy mandates are not errors) is attributed to the brief's seven causes (BAD_EVIDENCE, MISSING_EVIDENCE, UNRESOLVED_CONFLICT, POLICY_GAP, AGENT_REASONING_ERROR, MISCALIBRATION, IRREDUCIBLE_NOISE) plus a detail code, by **counterfactual replays** through the real pipeline (`core/attribution`): corrected evidence, missing evidence supplied, a policy variant admissible by backtest on the other judged audits, the threshold that gates on the calibrated probability, a reference agent. Each intervention's exact **Shapley** share of the regret it removes is its weight; the rest is noise. Wrong proposals the auditor caught get agent-side causes (agent replay hook, or rules read from the trace). Two modes on the same audits: `simulator_truth` (ground truth) and `production` (only what the outcome revealed). Aggregated by cause, source and agent with deterministic recommendations, never applied automatically; stored append-only in the hash-chained log (`POST /attribution/run`, `GET /attribution/report`, `python -m cli attribute`). On 140 planted-cause probes the top cause is recovered for every one in truth mode, against a pre-registered bar of 0.9 ([report](docs/reports/phase8_attribution.md), [decision log](docs/PHASE8_DECISIONS.md)): one clean defect per probe, so this shows the machinery works, not real-world accuracy |
 
 ## Quickstart
 
@@ -122,6 +123,20 @@ and after, and checks the pre-registered acceptance criteria (about 4 minutes):
 ```bash
 uv run python -m demos.phase7_learning                        # add --db learn.db to keep it
 uv run python -m demos.phase7_learning --report docs/reports  # regenerate data, plots and report
+```
+
+Run the Phase 8 error attribution: a loan deployment warms up on 240 cases (a stale
+bureau feed, a risk cliff just under the 43% DTI limit), then 120 probes are audited with
+one planted defect each, and a second world with hidden risk gets 20 miscalibration
+probes. Every probe is attributed in `simulator_truth`, `production` and
+`production_partial` mode and compared with its planted cause; then the whole deployment
+is aggregated by cause and source with recommendations (about 6 minutes):
+
+```bash
+uv run python -m demos.phase8_attribution                         # add --report docs/reports
+uv run python -m demos.phase8_attribution --warmup 80 --per-cause 2 --hidden-warmup 100 --planted-only
+uv run python -m cli attribute --db audit.db --all --save --report   # production mode on a database
+uv run python -m cli attribute --db audit.db --verify                # re-derive stored attributions
 ```
 
 Run the API on its own (`/docs` has the OpenAPI UI):
@@ -217,13 +232,15 @@ uv run pytest --cov --cov-report=term-missing   # with line+branch coverage (mak
 - The committed JSON Schemas are checked against the models (drift test), and the
   examples are validated against both the models and the schemas.
 - The committed eval report is regenerated by a test and must match exactly, so its
-  numbers can't be edited by hand. The Phase 7 longitudinal report is regenerated the
-  same way by a slow test (`uv run pytest -m slow`, about 4 minutes; CI runs it as a
-  separate step, the default run skips it).
+  numbers can't be edited by hand. The Phase 7 longitudinal report and the Phase 8
+  planted-cause report are regenerated the same way by slow tests (`uv run pytest -m
+  slow`, about 10 minutes; CI runs them as a separate step, the default run skips them).
+  A shorter planted run with the same acceptance checks is in the default suite.
 
 ## Layout
 
 ```
+core/attribution/   error attribution: counterfactual replays, policy variants and backtests, Shapley games, reports
 core/conflicts/     conflicting evidence across sources, weighed by source reliability
 core/contracts/     Pydantic v2 data contracts (domain-agnostic)
 core/engine/        auditor pipeline: context, stages, per-stage artifact store, in-memory evidence store
@@ -236,14 +253,14 @@ core/policy/        policy packs, rule evaluation, missing information and its r
 core/replay/        replay an audit from its trace and compare
 core/storage/       the SQLite database (SQLAlchemy Core tables)
 core/verification/  claim verification: packs, matchers, observations, verifier, omissions, LLM layer
-plugins/            format adapters, outcome adapters, policy packs, source priors and verification packs (YAML), LLM providers
+plugins/            format adapters, outcome adapters, policy packs, source priors, verification packs and attribution settings (YAML), LLM providers
 sdk/                agent-side @audited decorator + transports; imports only core.contracts
-api/                FastAPI service: POST /audit, POST /audit/sampled, GET /health (+ /traces, /log/verify, POST /outcome, /learning/*)
-cli/                python -m cli verify / replay over an audit database
-demos/              mock agent and end-to-end demo scripts (phase1_skeleton ... phase7_learning)
+api/                FastAPI service: POST /audit, POST /audit/sampled, GET /health (+ /traces, /log/verify, POST /outcome, /learning/*, /attribution/*)
+cli/                python -m cli verify / replay / attribute over an audit database
+demos/              mock agents and end-to-end demo scripts (phase1_skeleton ... phase8_attribution)
 evals/              labelled eval sets and runners (claim_verification)
-simulator/          synthetic loan world with hidden ground truth and a source that degrades
+simulator/          synthetic loan worlds with hidden ground truth: a source that degrades; planted error causes
 frontend/           trace and evidence-graph viewer (later)
 docs/               architecture, ADRs, JSON Schemas, examples
-tests/              contracts, engine, evidence, verification, conflicts, policy, explain, ledger, replay, feedback, simulator, evals, graph, plugins, storage, sdk, api, cli, demos, layout
+tests/              contracts, engine, evidence, verification, conflicts, policy, explain, ledger, replay, feedback, attribution, simulator, evals, graph, plugins, storage, sdk, api, cli, demos, layout
 ```
