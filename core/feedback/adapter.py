@@ -4,6 +4,12 @@ The core knows nothing about what an outcome *means*. An adapter (in ``plugins/`
 reads a domain payload into an ``Outcome`` and judges whether the proposed decision
 turned out right. It returns None when the decision cannot be judged (an escalation
 hands the case to a person, so "was escalating correct?" is not an outcome of the case).
+
+In most domains a decision's correctness follows from the decision alone (approving a
+loan that defaults is wrong whatever the proposal said). Where it depends on what the
+proposal *says* (an answer sent to a customer is right only if its content is), the
+adapter also implements ``ContentJudge.judge_proposal``; error attribution then judges
+counterfactual proposals (a re-run agent's, a reference agent's) by their content.
 """
 
 from __future__ import annotations
@@ -11,7 +17,15 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Protocol, runtime_checkable
 
-from core.contracts import AuditTrace, Decision, IdPrefix, Outcome, OutcomeReport, make_id
+from core.contracts import (
+    AuditTrace,
+    Decision,
+    DecisionProposal,
+    IdPrefix,
+    Outcome,
+    OutcomeReport,
+    make_id,
+)
 
 
 class OutcomeAdapterError(ValueError):
@@ -34,6 +48,16 @@ class OutcomeAdapter(Protocol):
     def judge_decision(self, decision: Decision, outcome: Outcome) -> bool | None:
         """Would ``decision`` have been right, given this outcome? (For counterfactual
         proposals, e.g. a reference agent's, ADR-041.) None if it cannot be judged."""
+        ...
+
+
+@runtime_checkable
+class ContentJudge(Protocol):
+    """Optional: an outcome adapter whose judgement depends on the proposal's content."""
+
+    def judge_proposal(self, proposal: DecisionProposal, outcome: Outcome) -> bool | None:
+        """Would ``proposal`` have been right, given this outcome? None if it cannot be
+        judged (e.g. an escalation)."""
         ...
 
 

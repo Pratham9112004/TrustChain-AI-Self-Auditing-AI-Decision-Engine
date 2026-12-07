@@ -11,16 +11,19 @@ The agent proposes an action (`approve`, `deny` or `escalate_to_human`); the aud
 rules on whether it may run: `ALLOW`, `ALLOW_WITH_WARNINGS`, `ESCALATE_TO_HUMAN` or
 `BLOCK` (only an action that violates a hard rule is blocked). Every verdict carries a
 plain-language summary whose sentences cite the trace's nodes, checked by code.
-The demo domain is loan underwriting on **synthetic** data. The core doesn't know about
-loans; domain logic lives in plugins.
+The main demo domain is loan underwriting on **synthetic** data; three more (refund
+approval, code-change review, retrieval-augmented support answers) run through the same
+auditor ([below](#three-domains-one-auditor)). The core doesn't know about any of them;
+domain logic lives in plugins.
 
 Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design decisions are in
 [docs/DECISIONS.md](docs/DECISIONS.md); the per-phase decision logs are
 [docs/PHASE4_DECISIONS.md](docs/PHASE4_DECISIONS.md),
 [docs/PHASE5_DECISIONS.md](docs/PHASE5_DECISIONS.md),
 [docs/PHASE6_DECISIONS.md](docs/PHASE6_DECISIONS.md),
-[docs/PHASE7_DECISIONS.md](docs/PHASE7_DECISIONS.md) and
-[docs/PHASE8_DECISIONS.md](docs/PHASE8_DECISIONS.md).
+[docs/PHASE7_DECISIONS.md](docs/PHASE7_DECISIONS.md),
+[docs/PHASE8_DECISIONS.md](docs/PHASE8_DECISIONS.md) and
+[docs/PHASE9_DECISIONS.md](docs/PHASE9_DECISIONS.md).
 
 ## Deliverables
 
@@ -32,6 +35,44 @@ Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design decisions are in
 | 4 | Audit trail | Every audit emits a validated `AuditTrace` (JSON Schema + Pydantic) via SDK and `POST /audit`; the trace recomputes policy evidence, forbidden-rule findings, conflict shares and resolutions, the missing-information ranking, the confidence breakdown, blockers, warnings and the verdict code, so none of them can be narrated. The trace is assembled only from per-stage artifacts stored as they are produced (hash-checked). A plain-language summary cites trace nodes; an LLM summary is kept only if every citation, the verdict code and every blocker check out, else the template is used. Stored traces and outcomes are covered by an append-only, hash-chained audit log (`python -m cli verify`, tamper-tested), and any stored audit can be replayed from its trace alone with version checks and cached LLM answers (`python -m cli replay`). The API stores and logs audits when given a repository (`GET /traces/{id}`, `GET /log/verify`) |
 | 5 | Outcome feedback | `POST /outcome` with domain **outcome adapters** (`plugins/outcomes`: loan repayment, revealed decision); each outcome is linked to its stored audit, with predicted (raw score and the calibrated probability made *before* the outcome) next to actual. Revealed facts are checked against the auditor's per-source observations, and **source reliability** is a Beta posterior (hand-set prior + counts discounted per check) published as a new, replayable registry version. A **learning ledger** records every update with before/after and the triggering outcomes; entries recompute themselves on load and sit in the hash-chained log. A seeded longitudinal run (800 simulated loans, the credit bureau degrades at case 400) shows calibration error falling and the degrading source's reliability falling ([report](docs/reports/phase7_learning.md)). Agent reliability is not learned yet |
 | 6 | Error attribution | Every judged audit that cost regret (1 wrong action, 0.5 needless block, 0.1 needless escalation; escalations the policy mandates are not errors) is attributed to the brief's seven causes (BAD_EVIDENCE, MISSING_EVIDENCE, UNRESOLVED_CONFLICT, POLICY_GAP, AGENT_REASONING_ERROR, MISCALIBRATION, IRREDUCIBLE_NOISE) plus a detail code, by **counterfactual replays** through the real pipeline (`core/attribution`): corrected evidence, missing evidence supplied, a policy variant admissible by backtest on the other judged audits, the threshold that gates on the calibrated probability, a reference agent. Each intervention's exact **Shapley** share of the regret it removes is its weight; the rest is noise. Wrong proposals the auditor caught get agent-side causes (agent replay hook, or rules read from the trace). Two modes on the same audits: `simulator_truth` (ground truth) and `production` (only what the outcome revealed). Aggregated by cause, source and agent with deterministic recommendations, never applied automatically; stored append-only in the hash-chained log (`POST /attribution/run`, `GET /attribution/report`, `python -m cli attribute`). On 140 planted-cause probes the top cause is recovered for every one in truth mode, against a pre-registered bar of 0.9 ([report](docs/reports/phase8_attribution.md), [decision log](docs/PHASE8_DECISIONS.md)): one clean defect per probe, so this shows the machinery works, not real-world accuracy |
+
+Generality: all six run unchanged on three more domains (Phase 9, [report](docs/reports/phase9_domains.md)).
+
+## Three domains, one auditor
+
+Phase 9 adds three agents in three domains, each with a simulated world that hides the
+ground truth and reveals outcomes late and out of order: a **refund-approval**
+assistant, an AI **code reviewer**, and a **retrieval-augmented support answerer**. One
+`AuditPipeline`, built once from the shipped plugin directories, audits all three
+streams. Each domain is its own deployment (audit database, log, learning loop), and
+every judged audit is attributed in both reference modes. What each domain had to add
+(generated from the plugin files; a test keeps this table in step with them):
+
+| Plugin | refund | code_review | support_qa |
+|---|---|---|---|
+| Task kind | `refund_request` | `code_change_review` | `support_answer` |
+| Evidence adapter (sources) | `RefundCaseAdapter`: `api.carrier` (api-response), `api.risk` (api-response), `customer_form` (text-document), `db.orders` (db-row) | `CodeReviewCaseAdapter`: `api.code_host` (api-response), `pr_description` (text-document), `tool.ci.tests` (tool-output), `tool.static_analysis` (tool-output) | `SupportCaseAdapter`: `api.product_catalog` (api-response), `kb.forum` (text-document), `kb.manual` (text-document) |
+| Verification pack | 6 fields (1 boolean, 3 number, 2 string), 1 material; field maps for 4 source types | 9 fields (2 boolean, 7 number), 3 material; field maps for 4 source types; derivation `lines_changed_v1` (sum) | 4 fields (1 boolean, 1 entity, 2 number), 1 material; field maps for 3 source types |
+| Policy pack | 8 rules (7 hard): 1 forbidden, 1 human_approval, 1 required_evidence, 2 source_requirement, 3 threshold | 8 rules (7 hard): 1 forbidden, 1 human_approval, 1 required_evidence, 1 source_requirement, 4 threshold | 5 rules (4 hard): 1 forbidden, 1 required_evidence, 2 source_requirement, 1 threshold |
+| Source priors (mean) | `api.carrier` 0.95, `api.risk` 0.90, `customer_form` 0.50, `db.orders` 0.95 | `api.code_host` 0.95, `pr_description` 0.60, `tool.ci.tests` 0.95, `tool.static_analysis` 0.90 | `api.product_catalog` 0.95, `kb.forum` 0.50, `kb.manual` 0.90 |
+| Outcome adapter | `refund_resolution`: target `refund.due`, judged by decision; dispute settled 30-90 days later (every case) | `change_outcome`: target `change.bad`, judged by decision; incident in 1-14 days, or all clear after 14-21 (every case) | `answer_feedback`: target `product.warranty_months`, judged by content; 65% of customers come back 1-30 days later; the rest never do |
+| Attribution settings | regret: wrong action 1, needless block 0.3, needless escalation 0.05 | regret: wrong action 1, needless block 0.3, needless escalation 0.1 | regret: wrong action 1, needless block 0.2, needless escalation 0.05 |
+| Simulated world (`simulator/`) | Hidden: honest or fraudulent customer, true delivery, true refund count, refund due. The carrier marks half the lost parcels delivered after case `degrade_at` | Hidden: defect or leaked secret, the clean re-run's failing tests. A broken CI runner makes 35% of runs wrong after case `degrade_at` | Hidden: each product's true warranty and recall status. A catalog migration resets 40% of warranties to 12 months after case `degrade_at` |
+| Agents (`demos/phase9/`) | `refund-assistant@1.0.0`; canary `1.1.0-customer-first`: trusts the customer on delivery, omits refund history, pays refunds under 50 EUR itself | `ai-reviewer@3.0.0`; canary `3.1.0-trusts-description`: reads tests from the PR description, omits migrations, force-pushes tiny changes | `support-rag@2.0.0`; canary `2.1.0-forum-first`: prefers forum posts, ignores recalls, searches the open web when no manual was retrieved |
+| Plugin size | 6 files: 183 lines of YAML, 131 of Python | 6 files: 192 lines of YAML, 119 of Python | 6 files: 137 lines of YAML, 155 of Python |
+| Domain code in `core/` | none | none | none |
+
+The only core change was generic, not domain code: whether a counterfactual proposal
+was right had been judged by its decision alone, which is wrong for an answer whose
+content can be right or wrong. Outcome adapters may now judge a proposal by its content
+(`ContentJudge`); see [PHASE9_DECISIONS.md](docs/PHASE9_DECISIONS.md).
+
+```bash
+uv run python -m demos.phase9_domains                          # 300 cases per domain (~9 minutes)
+uv run python -m demos.phase9_domains --cases 60 --no-attribution
+uv run python -m demos.phase9_domains --db-dir phase9          # keep refund.db, code_review.db, support_qa.db
+uv run python -m cli attribute --db phase9/support_qa.db --all --report
+```
 
 ## Quickstart
 
@@ -139,6 +180,12 @@ uv run python -m cli attribute --db audit.db --all --save --report   # productio
 uv run python -m cli attribute --db audit.db --verify                # re-derive stored attributions
 ```
 
+Run the Phase 9 domains (see [Three domains, one auditor](#three-domains-one-auditor)):
+
+```bash
+uv run python -m demos.phase9_domains --report docs/reports   # regenerate the report
+```
+
 Run the API on its own (`/docs` has the OpenAPI UI):
 
 ```bash
@@ -232,10 +279,10 @@ uv run pytest --cov --cov-report=term-missing   # with line+branch coverage (mak
 - The committed JSON Schemas are checked against the models (drift test), and the
   examples are validated against both the models and the schemas.
 - The committed eval report is regenerated by a test and must match exactly, so its
-  numbers can't be edited by hand. The Phase 7 longitudinal report and the Phase 8
-  planted-cause report are regenerated the same way by slow tests (`uv run pytest -m
-  slow`, about 10 minutes; CI runs them as a separate step, the default run skips them).
-  A shorter planted run with the same acceptance checks is in the default suite.
+  numbers can't be edited by hand. The Phase 7 longitudinal report, the Phase 8
+  planted-cause report and the Phase 9 domains report are regenerated the same way by
+  slow tests (`uv run pytest -m slow`, about 20 minutes; CI runs them as a separate step,
+  the default run skips them). Shorter runs of Phases 8 and 9 are in the default suite.
 
 ## Layout
 
@@ -253,13 +300,13 @@ core/policy/        policy packs, rule evaluation, missing information and its r
 core/replay/        replay an audit from its trace and compare
 core/storage/       the SQLite database (SQLAlchemy Core tables)
 core/verification/  claim verification: packs, matchers, observations, verifier, omissions, LLM layer
-plugins/            format adapters, outcome adapters, policy packs, source priors, verification packs and attribution settings (YAML), LLM providers
+plugins/            format and case-file adapters, outcome adapters, policy packs, source priors, verification packs and attribution settings (YAML), LLM providers
 sdk/                agent-side @audited decorator + transports; imports only core.contracts
 api/                FastAPI service: POST /audit, POST /audit/sampled, GET /health (+ /traces, /log/verify, POST /outcome, /learning/*, /attribution/*)
 cli/                python -m cli verify / replay / attribute over an audit database
-demos/              mock agents and end-to-end demo scripts (phase1_skeleton ... phase8_attribution)
+demos/              mock agents and end-to-end demo scripts (phase1_skeleton ... phase9_domains; phase9/ holds the three domain kits)
 evals/              labelled eval sets and runners (claim_verification)
-simulator/          synthetic loan worlds with hidden ground truth: a source that degrades; planted error causes
+simulator/          synthetic worlds with hidden ground truth: loans (a degrading source, planted causes), refunds, code changes, support answers
 frontend/           trace and evidence-graph viewer (later)
 docs/               architecture, ADRs, JSON Schemas, examples
 tests/              contracts, engine, evidence, verification, conflicts, policy, explain, ledger, replay, feedback, attribution, simulator, evals, graph, plugins, storage, sdk, api, cli, demos, layout

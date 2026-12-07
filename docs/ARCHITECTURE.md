@@ -17,8 +17,12 @@
 > decide stub with the gate verdict (`ALLOW`, `ALLOW_WITH_WARNINGS`, `ESCALATE_TO_HUMAN`,
 > `BLOCK`), assembles the trace only from per-stage stored artifacts, adds a cited
 > plain-language summary, an append-only hash-chained audit log with a verifier, and
-> replay from a trace ([decision log](PHASE6_DECISIONS.md)). The simulator and UI are the
-> *planned* design. Section 11 shows what exists today.
+> replay from a trace ([decision log](PHASE6_DECISIONS.md)). Phase 7 learns from delayed
+> outcomes, Phase 8 attributes errors by counterfactual replay, and Phase 9 runs three
+> more agents in three domains (refund approval, code-change review, support answers)
+> through the same pipeline, with only plugin files added
+> ([decision log](PHASE9_DECISIONS.md), [report](reports/phase9_domains.md)). The UI is
+> the *planned* design. Section 11 shows what exists today.
 
 ## 1. What the system does
 
@@ -589,6 +593,11 @@ flowchart LR
 - **Reference modes:** `simulator_truth` (all true facts, true probabilities, agent
   replay hook and a reference agent; lives in `demos/`, never in core) and `production`
   (only revealed facts; agent errors read from the trace).
+- **Judging a counterfactual proposal** (Phase 9, ADR-046): the audited proposal keeps
+  its recorded judgement. Any other proposal (an agent re-run, a reference agent's) is
+  judged by content through the outcome adapter's optional `judge_proposal`
+  (`ContentJudge`), for actions whose correctness lies in what they say (an answer sent
+  to a customer). Without it, the proposal is judged by its decision, as in Phase 8.
 
 ## 10. Determinism, replay and the audit log
 
@@ -637,10 +646,12 @@ core/explain/        ✅ Phase 6: template and LLM summarizers (validated citati
 core/ledger/         ✅ Phase 6: hash-chained audit log, verify_log; Phase 7: feedback +
                         learning entries
 core/feedback/       ✅ Phase 7: outcome adapter protocol, source checks, LearningLoop
-                        (Beta reliability with forgetting, rolling calibration, ledger)
+                        (Beta reliability with forgetting, rolling calibration, ledger);
+                        Phase 9: optional ContentJudge (judge a proposal by content)
 core/replay/         ✅ Phase 6: replay from a trace, divergence report
 core/attribution/    ✅ Phase 8: counterfactual runner, policy variants + backtest, Shapley
-                        engine (truth / production references), store, reports
+                        engine (truth / production references), store, reports;
+                        Phase 9: counterfactual proposals judged via ContentJudge
 core/verification/   ✅ Phase 3: packs, matchers, observations + derivations, layered
                         verifier, omissions, LLM layer (provider, cache, MockLLM,
                         citation validator, entailment), lexical baseline
@@ -651,13 +662,19 @@ core/evidence/       ✅ Phase 2: adapter protocol, span checks, SQLite store, S
 core/graph/          ✅ Phase 2: build_graph, lineage, for/against, render, GraphRepository
 core/storage/        ✅ Phase 2: one SQLite database (SQLAlchemy Core tables)
 plugins/policy_packs ✅ Phase 4: expense.yaml, loan.yaml (all five rule kinds);
-                        Phase 5: confidence threshold + weights
-plugins/adapters     ✅ Phase 2: text document, tool output, DB row, API response
-plugins/source_priors ✅ Phase 2: Beta priors per source type (expense.yaml; Phase 4: loan.yaml)
-plugins/verification_packs ✅ Phase 3: expense.yaml, loan.yaml (field maps, tolerances, materiality)
+                        Phase 5: confidence threshold + weights;
+                        Phase 9: refund.yaml, code_review.yaml, support_qa.yaml
+plugins/adapters     ✅ Phase 2: text document, tool output, DB row, API response;
+                        Phase 9: case-file adapters (refund, code review, support)
+plugins/source_priors ✅ Phase 2: Beta priors per source type (expense.yaml; Phase 4: loan.yaml;
+                        Phase 9: refund, code_review, support_qa)
+plugins/verification_packs ✅ Phase 3: expense.yaml, loan.yaml (field maps, tolerances, materiality);
+                        Phase 9: refund, code_review, support_qa
 plugins/llm          ✅ Phase 3: AnthropicProvider (optional [llm] extra)
-plugins/outcomes     ✅ Phase 7: loan_repayment, revealed_decision outcome adapters
-plugins/attribution  ✅ Phase 8: regret costs, variant families, admissibility (loan, expense)
+plugins/outcomes     ✅ Phase 7: loan_repayment, revealed_decision outcome adapters;
+                        Phase 9: refund_resolution, change_outcome, answer_feedback
+plugins/attribution  ✅ Phase 8: regret costs, variant families, admissibility (loan, expense);
+                        Phase 9: refund, code_review, support_qa
 sdk/                 ✅ Phase 1: @audited, InProcessAuditor, HttpAuditor (imports only core.contracts);
                         Phase 5: @audited(samples=N) re-runs for self-consistency
 api/                 ✅ Phase 1: FastAPI app, POST /audit, GET /health;
@@ -671,12 +688,16 @@ demos/               ✅ Phase 1: mock agent + skeleton demo; Phase 2: evidence-
                         Phase 3: claim-verification demo; Phase 4: policy demo;
                         Phase 5: confidence demo; Phase 6: verdict + log + replay demo;
                         Phase 7: longitudinal learning run + generated report;
-                        Phase 8: loan agents (+ a buggy version), planted-cause run
+                        Phase 8: loan agents (+ a buggy version), planted-cause run;
+                        Phase 9: three domains (correct + canary agents), one pipeline,
+                        plugin table + generated report
 evals/               ✅ Phase 3: labelled claim-verification set, runner, generated report
 simulator/           ✅ Phase 7: loan world with hidden ground truth, a degrading source;
-                        Phase 8: planted-cause loan world (risk cliff, hidden risk)
+                        Phase 8: planted-cause loan world (risk cliff, hidden risk);
+                        Phase 9: refund, code-review and support worlds (hidden truth,
+                        delayed and partial outcomes, a source that degrades)
 frontend/            ⏳ trace and evidence-graph viewer
-docs/                ✅ this file, DECISIONS.md, PHASE4/5/6/7/8_DECISIONS.md, schemas/, examples/,
+docs/                ✅ this file, DECISIONS.md, PHASE4/5/6/7/8/9_DECISIONS.md, schemas/, examples/,
                         reports/
 tests/               ✅ contracts, engine, evidence, verification, conflicts, policy, confidence, evals,
                         feedback, attribution, simulator,

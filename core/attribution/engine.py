@@ -468,8 +468,23 @@ class _Case:
 
     # ------------------------------------------------------------------ judging
 
-    def judge(self, decision: Decision) -> bool | None:
-        if decision is self.trace.proposal.proposed_decision:
+    def judge(self, proposal: DecisionProposal) -> bool | None:
+        """Was ``proposal`` (the audited one, a re-run or a reference agent's) right?
+
+        The audited proposal keeps the judgement recorded with its outcome. Any other
+        proposal is judged by its content if the outcome adapter can do that
+        (``judge_proposal``: a sent answer is right or wrong by what it says), else by
+        its decision alone: the audited proposal's decision gets the recorded judgement,
+        another decision ``judge_decision``.
+        """
+        stored = self.trace.proposal
+        if proposal == stored:
+            return self.record.proposal_correct
+        by_content = getattr(self.adapter, "judge_proposal", None)
+        if by_content is not None:
+            return by_content(proposal, self.outcome)
+        decision = proposal.proposed_decision
+        if decision is stored.proposed_decision:
             return self.record.proposal_correct
         judge = getattr(self.adapter, "judge_decision", None)
         return judge(decision, self.outcome) if judge is not None else None
@@ -740,7 +755,7 @@ class _Case:
             )
         )
         assert ctx.verdict is not None
-        correct = self.judge(proposal.proposed_decision)
+        correct = self.judge(proposal)
         replay = Coalition(
             players=players,
             proposed_decision=proposal.proposed_decision,
@@ -775,7 +790,7 @@ class _Case:
                 )
         ctx = self.runner.run(Change(proposal=proposal, evidence=evidence))
         assert ctx.verdict is not None
-        correct = self.judge(proposal.proposed_decision)
+        correct = self.judge(proposal)
         out = Coalition(
             players=players,
             proposed_decision=proposal.proposed_decision,

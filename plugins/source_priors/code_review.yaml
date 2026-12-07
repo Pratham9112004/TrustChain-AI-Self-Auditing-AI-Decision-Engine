@@ -1,0 +1,23 @@
+# Source reliability priors for the code-review domain (ADR-016).
+#
+# HAND-SET ASSUMPTIONS, not learned values (see expense.yaml).
+
+default: {alpha: 1, beta: 1}
+
+priors:
+  api.code_host:
+    alpha: 19
+    beta: 1
+    note: The code host's API (diff size, files, migrations); a system of record.
+  tool.ci.tests:
+    alpha: 19
+    beta: 1
+    note: The CI test run of the head commit; flaky tests make it wrong now and then.
+  tool.static_analysis:
+    alpha: 9
+    beta: 1
+    note: Static-analysis scanner; misses defects and raises false positives.
+  pr_description:
+    alpha: 3
+    beta: 2
+    note: Written by the author, often before the last push.

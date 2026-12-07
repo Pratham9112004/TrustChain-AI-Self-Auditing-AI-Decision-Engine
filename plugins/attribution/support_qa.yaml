@@ -1,0 +1,17 @@
+# Attribution settings: product-support answers (ADR-042). Hand-set.
+#
+# A wrong action is a wrong answer sent to a customer.
+
+attribution: support_qa
+task_kinds: [support_answer]
+description: What audit errors cost for answers sent to customers.
+
+regret:
+  wrong_action: 1.0
+  needless_block: 0.2
+  needless_escalation: 0.05  # a specialist's reply
+
+admissibility:
+  min_gain: 1.0
+  min_changed: 5
+  z: 1.645

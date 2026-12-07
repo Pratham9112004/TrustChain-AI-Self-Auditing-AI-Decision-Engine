@@ -22,6 +22,7 @@ RULE = {
     "severity": "hard",
     "on_fail": "deny",
 }
+SHIPPED = ["code_review", "expense", "loan", "refund", "support_qa"]
 PACK = {"pack": "t", "task_kinds": ["demo"], "rules": [RULE]}
 
 
@@ -38,7 +39,7 @@ def registry() -> PolicyRegistry:
 
 
 def test_shipped_packs_load_for_their_task_kinds(registry):
-    assert [p.pack for p in registry.packs] == ["expense", "loan"]
+    assert [p.pack for p in registry.packs] == SHIPPED
     assert registry.for_task("expense_reimbursement").pack == "expense"
     assert registry.for_task("loan_underwriting").pack == "loan"
     assert registry.for_task("unknown") is None
@@ -179,7 +180,7 @@ def test_confidence_settings_are_part_of_the_pack_version():
 
 def test_shipped_packs_state_their_threshold():
     packs = PolicyRegistry.from_dir(POLICY_PACKS).packs
-    assert {p.pack for p in packs} == {"expense", "loan"}
+    assert sorted(p.pack for p in packs) == SHIPPED
     for pack in packs:
         assert "confidence" in pack.model_fields_set  # stated, not defaulted
         assert pack.confidence.escalation_threshold == 0.5

@@ -1,0 +1,50 @@
+# Verification pack: e-commerce refund requests (ADR-020). Synthetic data only.
+#
+# Same shape as loan.yaml and expense.yaml: a field map per source type, comparison
+# rules per field, material facts. Nothing here is learned.
+
+pack: refund
+task_kinds: [refund_request]
+description: Refund requests backed by the order system, the carrier, the customer's form and a risk service.
+
+fields:
+  refund.amount:
+    type: number
+    unit: EUR
+    tolerance: {abs: 0.005}
+  refund.reason:
+    type: string
+    description: Reason code the customer chose on the refund form.
+  shipment.delivered:
+    type: boolean
+    true_values: [delivered, "yes", received]
+    false_values: [in_transit, lost, "no", not received]
+  order.days_since_purchase:
+    type: number
+  customer.refunds_90d:
+    type: number
+    description: Refunds the customer received in the last 90 days.
+    material: {when: {op: gt, value: 2}}
+  customer.id: {type: string}
+
+sources:
+  db.orders:
+    json:
+      /amount: {field: refund.amount, unit_pointer: /currency}
+      /days_since_purchase: order.days_since_purchase
+      /customer_id: customer.id
+  api.carrier:
+    json:
+      /body/status: shipment.delivered
+  customer_form:
+    text:
+      - field: refund.reason
+        pattern: '^Reason:\s*(?P<value>\S+)\s*$'
+      - field: shipment.delivered
+        pattern: '^Package received:\s*(?P<value>.+?)\s*$'
+      - field: refund.amount
+        pattern: '^Amount requested:\s*(?P<value>[\d,.]+)(?:\s+(?P<unit>[A-Z]{3}))?\s*$'
+  api.risk:
+    json:
+      /body/refunds_90d: customer.refunds_90d
+      /body/customer_id: customer.id

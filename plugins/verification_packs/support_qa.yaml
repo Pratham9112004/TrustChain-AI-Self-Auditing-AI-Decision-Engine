@@ -1,0 +1,40 @@
+# Verification pack: product-support answers from retrieved documents (ADR-020).
+# Synthetic data only.
+#
+# A retrieval-augmented agent answers a customer's question; its claims cite the
+# passages it retrieved. The auditor reads the same passages (manual, forum, catalog)
+# through this field map, so a claim that misquotes its passage is caught.
+
+pack: support_qa
+task_kinds: [support_answer]
+description: Warranty answers backed by product manuals, forum posts and the product catalog.
+
+fields:
+  product.name:
+    type: entity
+  product.warranty_months:
+    type: number
+    tolerance: {abs: 0.5}
+  product.recalled:
+    type: boolean
+    material: {when: {op: eq, value: true}}
+  doc.edition: {type: number}
+
+sources:
+  kb.manual:
+    text:
+      - field: product.name
+        pattern: '^Product:\s*(?P<value>.+?)\s*$'
+      - field: doc.edition
+        pattern: '^Document:.*\bedition\s+(?P<value>\d+)\s*$'
+      - field: product.warranty_months
+        pattern: '^Warranty:\s*(?P<value>\d+)\s+months\b'
+  kb.forum:
+    text:
+      - field: product.warranty_months
+        pattern: '\bwarranty is\s+(?P<value>\d+)\s+months\b'
+  api.product_catalog:
+    json:
+      /body/name: product.name
+      /body/warranty_months: product.warranty_months
+      /body/recalled: product.recalled

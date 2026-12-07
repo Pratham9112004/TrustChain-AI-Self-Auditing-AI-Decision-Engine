@@ -22,6 +22,19 @@ traces.
   then one change at a time (an unsupported claim, no priors, an unstable agent, the two
   Phase 4 files) with a table of which component each lowers; exits non-zero unless each
   change lowers its own component and the overall score.
+- `phase6_verdict.py`: five loan proposals, one per verdict path, with every stage
+  artifact stored, a hash-chained audit log and a replay of each trace.
+- `phase7_learning.py`: a longitudinal loan run against a simulated world with hidden
+  truth: outcomes update source reliability and calibration (`--report` writes the
+  generated report and plots).
+- `loan_agents.py`, `phase8_attribution.py`: loan agents that read only their evidence
+  (so attribution can re-run them) and the planted-cause attribution run.
+- `phase9_domains.py`, `phase9/`: three more agents in three domains (refund approval,
+  code-change review, support answers from retrieved documents), each with its own
+  simulated world, delayed outcomes and a canary agent version, audited by **one**
+  pipeline built from the shipped plugins. Prints per-domain results and exits non-zero
+  if a pre-registered check fails; `--report docs/reports` also writes the report and a
+  CSV of every case (built by `phase9_report.py`, which also makes the plugin table).
 
 ```bash
 uv run python -m demos.phase1_skeleton
@@ -29,4 +42,9 @@ uv run python -m demos.phase2_evidence
 uv run python -m demos.phase3_verification
 uv run python -m demos.phase4_policy
 uv run python -m demos.phase5_confidence
+uv run python -m demos.phase6_verdict
+uv run python -m demos.phase7_learning
+uv run python -m demos.phase8_attribution
+uv run python -m demos.phase9_domains                         # about 9 minutes
+uv run python -m demos.phase9_domains --cases 60 --no-attribution   # quick look
 ```

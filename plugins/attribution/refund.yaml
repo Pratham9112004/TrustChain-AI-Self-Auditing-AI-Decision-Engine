@@ -1,0 +1,19 @@
+# Attribution settings: refund requests (ADR-042). Hand-set.
+#
+# Regret is in units of one executed wrong decision (a refund paid to a fraudster, or an
+# honest customer turned away). Refunds above 250 EUR go to a person by rule; those
+# escalations are not counted as errors.
+
+attribution: refund
+task_kinds: [refund_request]
+description: What audit errors cost for refund requests.
+
+regret:
+  wrong_action: 1.0
+  needless_block: 0.3
+  needless_escalation: 0.05  # a support agent's few minutes
+
+admissibility:
+  min_gain: 1.0
+  min_changed: 5
+  z: 1.645

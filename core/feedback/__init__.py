@@ -2,7 +2,13 @@
 against revealed facts, Beta reliability updates, rolling-window calibration and the
 learning ledger."""
 
-from core.feedback.adapter import OutcomeAdapter, OutcomeAdapterError, OutcomeAdapters, outcome_id
+from core.feedback.adapter import (
+    ContentJudge,
+    OutcomeAdapter,
+    OutcomeAdapterError,
+    OutcomeAdapters,
+    outcome_id,
+)
 from core.feedback.checks import check_sources
 from core.feedback.loop import (
     DuplicateOutcomeError,
@@ -12,6 +18,7 @@ from core.feedback.loop import (
 )
 
 __all__ = [
+    "ContentJudge",
     "DuplicateOutcomeError",
     "LearningLoop",
     "LearningSettings",

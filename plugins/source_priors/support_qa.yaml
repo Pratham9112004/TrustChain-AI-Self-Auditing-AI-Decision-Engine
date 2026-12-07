@@ -1,0 +1,19 @@
+# Source reliability priors for the support-answer domain (ADR-016).
+#
+# HAND-SET ASSUMPTIONS, not learned values (see expense.yaml).
+
+default: {alpha: 1, beta: 1}
+
+priors:
+  api.product_catalog:
+    alpha: 19
+    beta: 1
+    note: The product catalog, the system of record for warranties and recalls.
+  kb.manual:
+    alpha: 9
+    beta: 1
+    note: Official product manuals; the retriever sometimes returns an outdated edition.
+  kb.forum:
+    alpha: 3
+    beta: 3
+    note: Community forum posts; anyone can write one.

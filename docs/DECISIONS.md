@@ -874,3 +874,42 @@ nothing changes a policy, prior or threshold automatically.
 **Rejected.** *Overwriting with the latest attribution:* loses what was concluded when.
 **Consequences.** `cli attribute --verify` re-derives stored attributions made on the
 current history; older ones are reported as not comparable.
+
+## ADR-045: New domains plug in through plugins only; one pipeline, a deployment per domain
+
+**Context.** The core must stay domain-agnostic, and Phase 9 has to show it: three more
+agents in three domains (refund approval, code-change review, retrieval-augmented support
+answers), each with a simulated world that hides the ground truth and reveals outcomes
+late.
+**Decision.** Each domain adds six plugin files in the existing per-kind directories: a
+case-file adapter over the four format adapters, a verification pack, a policy pack,
+source priors, an outcome adapter (registered in `default_outcome_adapters`) and
+attribution settings. One `AuditPipeline`, built from every shipped pack, audits all
+three task kinds; each domain is its own deployment (database, log, learning loop)
+whose pipeline is the shared one with its learned reliability swapped in. Worlds, agents
+and the delayed-outcome driver live in `simulator/` and `demos/`.
+**Rejected.** *A `plugins/<domain>/` package per domain:* every loader globs one
+directory per plugin kind. *One deployment for all domains:* the calibrator is per
+deployment, so calibration would be pooled across domains. *New format adapters:* the
+four existing ones covered every record.
+**Consequences.** The API, CLI, replay and attribution handle the new domains unchanged.
+A multi-domain deployment would need calibration keyed by task kind (not built).
+
+## ADR-046: Outcome adapters may judge a proposal by its content
+
+**Context.** Error attribution judged a counterfactual proposal (an agent re-run on
+corrected evidence, a reference agent's) by its decision alone. For an answer sent to a
+customer, "approve" (send it) is right or wrong by what the answer says, so a re-run that
+fixes the answer was still scored wrong, and errors caused by bad evidence came out as
+noise.
+**Decision.** An optional `ContentJudge.judge_proposal(proposal, outcome)` on outcome
+adapters. The engine keeps the recorded judgement for the audited proposal, uses
+`judge_proposal` for any other proposal when the adapter has it, and otherwise judges by
+decision exactly as before. The support adapter implements it; its `judge_decision`
+returns None, since a bare "approve" says nothing.
+**Rejected.** *Reframing the demo* (a yes/no question, or reusing the audited answer's
+judgement): it hides the gap instead of closing it. *A mandatory protocol method:* breaks
+every adapter for a need only content-bearing domains have. *Decision values that carry
+content:* mixes the gate vocabulary with the action.
+**Consequences.** The only core change in Phase 9 (3 files, +52/-6 lines). Adapters
+without the method are unaffected; the Phase 8 report regenerates byte for byte.

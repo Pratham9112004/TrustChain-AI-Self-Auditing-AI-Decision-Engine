@@ -21,6 +21,8 @@ from core.verification.pack import (
 )
 from tests.verification.builders import EXPENSE, PACK_DIR, PACKS
 
+SHIPPED = ["code_review", "expense", "loan", "refund", "support_qa"]
+
 MINIMAL = {
     "pack": "mini",
     "task_kinds": ["mini_task"],
@@ -47,7 +49,7 @@ def mini(**changes) -> dict:
 
 
 def test_the_shipped_packs_load():
-    assert [p.pack for p in PACKS.packs] == ["expense", "loan"]
+    assert [p.pack for p in PACKS.packs] == SHIPPED
     assert PACKS.for_task("expense_reimbursement") is EXPENSE
     assert PACKS.for_task("loan_underwriting").pack == "loan"
 
@@ -220,7 +222,7 @@ def test_registry_rejects_two_packs_for_one_task_kind():
 
 
 def test_registry_from_dir_reads_every_yaml():
-    assert [p.pack for p in PackRegistry.from_dir(PACK_DIR).packs] == ["expense", "loan"]
+    assert [p.pack for p in PackRegistry.from_dir(PACK_DIR).packs] == SHIPPED
 
 
 @pytest.mark.parametrize(

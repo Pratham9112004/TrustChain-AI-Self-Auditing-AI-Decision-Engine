@@ -96,7 +96,11 @@ def evaluate(
     results: list[ClaimResult] = []
     gold_om: set[tuple[str, str]] = set()
     pred_om: set[tuple[str, str]] = set()
+    used: set[str] = set()  # packs that audited a case, not every pack on disk
     for case in cases if cases is not None else load_cases():
+        pack = packs.for_task(case.proposal.task.kind)
+        if pack is not None:
+            used.add(pack.version)
         pipeline = default_pipeline(
             case.store, packs=packs, free_text=verifier, clock=lambda: SUBMITTED
         )
@@ -126,7 +130,7 @@ def evaluate(
         claims=tuple(results),
         gold_omissions=frozenset(gold_om),
         predicted_omissions=frozenset(pred_om),
-        pack_versions=tuple(p.version for p in packs.packs),
+        pack_versions=tuple(sorted(used)),
         verifier_version=f"{ClaimVerifier.name}@{ClaimVerifier.version}",
     )
 

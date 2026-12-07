@@ -96,7 +96,10 @@ def test_revealed_decision_judgement(trace, decision, revealed, correct):
 
 def test_registry_lookup():
     reg = default_outcome_adapters()
-    assert reg.names == ("loan_repayment", "revealed_decision")
+    assert reg.names == (
+        "answer_feedback", "change_outcome", "loan_repayment", "refund_resolution",
+        "revealed_decision",
+    )  # fmt: skip
     assert isinstance(reg.get("loan_repayment"), LoanRepaymentAdapter)
     with pytest.raises(OutcomeAdapterError, match="unknown outcome adapter 'nope'"):
         reg.get("nope")
