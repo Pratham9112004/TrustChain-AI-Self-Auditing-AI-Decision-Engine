@@ -24,6 +24,7 @@ from core.contracts.attribution import (
     VariantBacktest,
 )
 from core.contracts.audited import AuditedDecision, AuditRequest
+from core.contracts.capture import MAX_CAPTURED_TEXT, ToolCapture
 from core.contracts.common import SCHEMA_VERSION, Contract, Decision
 from core.contracts.confidence import (
     ComponentName,
@@ -43,6 +44,8 @@ from core.contracts.events import (
     OutcomeReporter,
     OutcomeStatus,
     Superseded,
+    ToolCallEvent,
+    ToolCallStage,
     Visibility,
     VisibilityActor,
     VisibilityChange,
@@ -155,6 +158,7 @@ from core.contracts.verdict import (
 __all__ = [
     "BLOCKER_LEVEL",
     "BLOCKING_EFFECTS",
+    "MAX_CAPTURED_TEXT",
     "SCHEMA_VERSION",
     "SUBJECT_RULE_KINDS",
     "ActionRule",
@@ -264,7 +268,10 @@ __all__ = [
     "Task",
     "ThresholdRule",
     "ToolCall",
+    "ToolCallEvent",
+    "ToolCallStage",
     "ToolCallStatus",
+    "ToolCapture",
     "UnsupportedReason",
     "VariantBacktest",
     "Verdict",

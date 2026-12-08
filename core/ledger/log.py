@@ -34,6 +34,7 @@ from core.contracts import (
     FeedbackRecord,
     LedgerEntry,
     Outcome,
+    ToolCapture,
     canonical_json,
     content_hash,
 )
@@ -51,6 +52,7 @@ class EntryKind(StrEnum):
     LEARNING = "learning"  # ref_id: ledger entry id; payload: learning_ledger.json
     ATTRIBUTION = "attribution"  # ref_id: attribution id; payload: attributions.json
     EVENT = "event"  # ref_id: audit event id; payload: audit_events.json
+    CAPTURE = "capture"  # ref_id: capture id; payload: captures.json
 
 
 #: The stored model of each entry kind, re-validated by ``verify_log``.
@@ -61,6 +63,7 @@ MODELS: dict[str, type[BaseModel]] = {
     EntryKind.LEARNING.value: LedgerEntry,
     EntryKind.ATTRIBUTION.value: ErrorAttribution,
     EntryKind.EVENT.value: AuditEvent,
+    EntryKind.CAPTURE.value: ToolCapture,
 }
 
 
@@ -226,6 +229,9 @@ def verify_log(db: Database, expect_head: str | None = None) -> LogReport:
                 r.id: r.json
                 for r in conn.execute(select(t.audit_events.c.id, t.audit_events.c.json))
             },
+            EntryKind.CAPTURE.value: {
+                r.id: r.json for r in conn.execute(select(t.captures.c.id, t.captures.c.json))
+            },
         }
     logged: dict[tuple[str, str], int] = {}
     for e in entries:
@@ -249,6 +255,7 @@ def verify_log(db: Database, expect_head: str | None = None) -> LogReport:
                 fail(e.seq, f"seq {e.seq}: stored {e.kind} {e.ref_id} is invalid: {problem}")
     errors += _feedback_column_errors(db)
     errors += _event_column_errors(db)
+    errors += _capture_column_errors(db)
     for kind, rows in stored.items():
         for ref in sorted(rows):
             if (kind, ref) not in logged:
@@ -321,6 +328,30 @@ def _event_column_errors(db: Database) -> list[str]:
             continue  # reported by the payload check
         if (r.id, r.trace_id, r.seq, r.kind) != (ev.id, ev.trace_id, ev.seq, ev.body.kind):
             errors.append(f"event {r.id}: lookup columns disagree with the stored record")
+    return errors
+
+
+def _capture_column_errors(db: Database) -> list[str]:
+    """A capture's lookup columns (session, tool, target) pick the captures the auditor
+    uses as evidence, so they must agree with the logged JSON."""
+    errors: list[str] = []
+    with db.engine.connect() as conn:
+        rows = conn.execute(
+            select(
+                t.captures.c.id,
+                t.captures.c.session,
+                t.captures.c.tool,
+                t.captures.c.target,
+                t.captures.c.json,
+            )
+        ).all()
+    for r in rows:
+        try:
+            cap = ToolCapture.model_validate_json(r.json)
+        except ValidationError:
+            continue  # reported by the payload check
+        if (r.id, r.session, r.tool, r.target) != (cap.id, cap.session, cap.tool, cap.target):
+            errors.append(f"capture {r.id}: lookup columns disagree with the stored record")
     return errors
 
 

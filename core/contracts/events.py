@@ -8,7 +8,9 @@ point at it, append-only and covered by the hash-chained log:
 - ``superseded``: the agent resubmitted a revised decision; this audit is replaced;
 - ``visibility``: who may see the readable record (shared with the team, or private),
   who decided, and why;
-- ``outcome``: what later happened to the decision (it held up, was reverted...).
+- ``outcome``: what later happened to the decision (it held up, was reverted...);
+- ``tool_call``: what became of the tool call an audit gated (the client asked the user
+  in its permission prompt, it was held for a person, it ran, it failed, it never ran).
 
 The current state of an audit (pending, approved, rejected, blocked, superseded) is a
 fold over its events, never a mutable column.
@@ -33,6 +35,7 @@ class HumanChoice(StrEnum):
 class ApprovalChannel(StrEnum):
     CLI = "cli"  # `trustchain approve|reject` in an interactive terminal
     MCP_ELICITATION = "mcp_elicitation"  # the agent's client asked the user (MCP elicitation)
+    CLIENT_PROMPT = "client_prompt"  # the user answered the client's own permission prompt
 
 
 class HumanDecision(Contract):
@@ -86,8 +89,30 @@ class OutcomeNote(Contract):
     note: NonEmptyText | None = None
 
 
+class ToolCallStage(StrEnum):
+    PROMPTED = "prompted"  # the client showed its permission prompt for the call
+    HELD = "held"  # refused until a person answers the audit (no prompt was possible)
+    ALLOWED = "allowed"  # let through on a person's earlier approval of the audit
+    RAN = "ran"  # the call ran and succeeded
+    FAILED = "failed"  # the call ran and failed
+    NOT_RUN = "not_run"  # the call never ran after the prompt (denied or interrupted)
+
+
+class ToolCallEvent(Contract):
+    """What became of the concrete tool call an audit gated (ADR-065)."""
+
+    kind: Literal["tool_call"] = "tool_call"
+    call_id: Annotated[str, Field(min_length=1, max_length=256)] = Field(
+        description="The client's ID of the tool call."
+    )
+    stage: ToolCallStage
+    session: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+    detail: NonEmptyText | None = None
+
+
 EventBody = Annotated[
-    HumanDecision | Superseded | VisibilityChange | OutcomeNote, Field(discriminator="kind")
+    HumanDecision | Superseded | VisibilityChange | OutcomeNote | ToolCallEvent,
+    Field(discriminator="kind"),
 ]
 
 

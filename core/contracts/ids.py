@@ -67,6 +67,7 @@ class IdPrefix(StrEnum):
     LEARNING_UPDATE = "lu"
     CORRECTION = "cor"
     EVENT = "evt"
+    CAPTURE = "cap"
 
 
 STORE_PREFIXES = frozenset({IdPrefix.SOURCE, IdPrefix.EVIDENCE})
@@ -125,6 +126,7 @@ FeedbackId = Annotated[str, _id(IdPrefix.FEEDBACK)]
 LearningUpdateId = Annotated[str, _id(IdPrefix.LEARNING_UPDATE)]
 CorrectionId = Annotated[str, _id(IdPrefix.CORRECTION)]
 EventId = Annotated[str, _id(IdPrefix.EVENT)]
+CaptureId = Annotated[str, _id(IdPrefix.CAPTURE)]
 
 #: A claim asserted by the agent (``clm_``) or observed by the auditor (``obs_``).
 ClaimId = Annotated[str, _id(IdPrefix.AGENT_CLAIM, IdPrefix.OBSERVATION)]

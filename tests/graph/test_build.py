@@ -44,6 +44,7 @@ def test_every_graph_prefix_has_a_type_and_an_owner():
         IdPrefix.LEARNING_UPDATE,
         IdPrefix.CORRECTION,
         IdPrefix.EVENT,
+        IdPrefix.CAPTURE,  # a capture enters an audit as an ordinary source
     }
     assert set(NODE_TYPES) == graph_prefixes
     assert set(OWNERS) == graph_prefixes

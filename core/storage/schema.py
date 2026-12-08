@@ -180,6 +180,21 @@ audit_events = Table(
     UniqueConstraint("trace_id", "seq"),
 )
 
+# ------------------------------------------------------------------ tool captures
+
+#: Tool calls and their results as the agent's harness observed them (ADR-064).
+#: Append-only and logged; ``seq`` is the order they were recorded in.
+captures = Table(
+    "captures",
+    metadata,
+    Column("seq", Integer, primary_key=True, autoincrement=True),
+    Column("id", String, nullable=False, unique=True),
+    Column("session", String, nullable=False, index=True),
+    Column("tool", String, nullable=False),
+    Column("target", Text),
+    Column("json", Text, nullable=False),
+)
+
 # ------------------------------------------------------------------ audit artifacts
 
 #: Every input and stage output of an audit run, as canonical JSON with its hash
@@ -239,6 +254,7 @@ APPEND_ONLY = (
     learning_ledger,
     attributions,
     audit_events,
+    captures,
 )
 
 for _table in APPEND_ONLY:
