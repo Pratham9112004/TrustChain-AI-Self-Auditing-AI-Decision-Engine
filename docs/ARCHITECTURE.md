@@ -1,11 +1,12 @@
 # TrustChain AI: Architecture
 
-> Status: **Phase 11.** The domain-agnostic auditor core (evidence with provenance, claim
+> Status: **Phase 12.** The domain-agnostic auditor core (evidence with provenance, claim
 > verification, conflicts, policy, missing information, confidence, gate verdicts, a
-> hash-chained audit log, replay, learning from outcomes, error attribution) now audits
+> hash-chained audit log, replay, learning from outcomes, error attribution) audits
 > agents' decisions and risky actions through a built-in decision pack, a product layer
 > (`trustchain/`) that owns a project's `.trustchain/` folder, the `trustchain-mcp` server
-> and the `trustchain` CLI (§10). Phase 12 adds the Claude Code plug-in.
+> and the `trustchain` CLI (§10), and a Claude Code plug-in whose hooks gate risky tool
+> calls, capture what the agent ran and catch undeclared decisions (§11).
 
 ## 1. What the system does
 
@@ -187,6 +188,12 @@ loaded. JSON Schemas in `docs/schemas/` are generated from the models and drift-
   shares, in `simulator_truth` (where a world with known truth exists) or `production`
   mode, aggregated by cause, source and agent with deterministic recommendations that
   are never applied automatically.
+- **In a project** (ADR-067): only a person's report (`trustchain outcome`) on a
+  decision that went ahead is learned from, through the `decision_outcome` adapter
+  (held up = going ahead was right; reverted, failed, overruled = wrong). Later audits
+  use the learned reliability registry; each record shows the calibration status.
+  `trustchain attribute` runs in production mode on the project's audits with the
+  decision pack's attribution settings.
 
 ## 8. Determinism, replay and the audit log
 
@@ -271,7 +278,78 @@ person ◀── MCP elicitation (if the client supports it) or `trustchain appr
   terminal. No MCP tool approves anything, and the risky-action pack denies the agent
   those commands and writes to `.trustchain/`.
 
-## 11. Layout
+## 11. The Claude Code plug-in
+
+```
+Claude Code ──PreToolUse──▶ trustchain-hook pre-tool-use
+                              │ gate.py: tool input → action; project's action rules from a
+                              │   JSON cache (stdlib only, ~0.3 s per call)
+                              ├─ no rule matches ─▶ (no output: Claude Code's own permissions)
+                              └─ matched ─▶ service: audit as an intercepted risky_action
+                                   BLOCK ─▶ deny + corrections to the agent
+                                   needs a person, prompt certain ─▶ ask (audit in the prompt)
+                                   needs a person, no prompt ─▶ deny, hold for `trustchain approve`
+                                   a person approved this exact call ─▶ allow once
+Claude Code ──PostToolUse(Failure), async──▶ capture (hash-chained) + gated call ran/failed
+Claude Code ──Stop──▶ expire unanswered prompts; detect undeclared decisions ─▶ block once
+```
+
+- **Packaging** (ADR-062): the repository root is the plug-in (`.claude-plugin/`,
+  `hooks/hooks.json`, `skills/trustchain/`) and a one-entry marketplace. The MCP server
+  and the hooks run from the plug-in's own uv environment (`hooks/setup.sh` at session
+  start; `hooks/run.sh` calls the installed `trustchain-hook` directly).
+- **Several processes, one database** (ADR-063): the MCP server and every hook open the
+  same `.trustchain/audit.db`. File databases run in WAL mode with a busy timeout and
+  `BEGIN IMMEDIATE`, so concurrent appends to the hash chain serialise instead of
+  forking it. The gate's quick check imports only the standard library and
+  `core.action_match`, the same matcher the trace uses.
+- **Captures** (ADR-064): every Bash, PowerShell, file and web tool call is recorded as a
+  `ToolCapture` in an append-only table on the log. Shell and web output is kept (up to
+  100,000 characters, hashed in full); file reads and writes by hash only.
+- **Gated calls** (ADR-065): a `tool_call` event records each stage (prompted, held,
+  allowed, ran, failed, not run). A person's approval covers one call with the same
+  fingerprint (tool, normalised command, normalised paths, content hash), once. A call
+  that ran after Claude Code's prompt is recorded as the user's approval through
+  `client_prompt`, marked as inferred; one that never ran within a minute, as their
+  rejection.
+- **Captured output as evidence** (ADR-066): a command citation is matched to the
+  latest capture of the same command in the last 24 hours. Its output is a
+  `harness.command_output` source the agent did not write, so it can support a claim;
+  a command that can print literal text (`echo`, heredocs, inline code) stays
+  self-reported, and a pasted output that differs from the capture is noted.
+- **Undeclared decisions** (ADR-068): the Stop hook groups uncovered changes to decision
+  files and dependency-adding commands into detected decisions (`origin: detected`);
+  every decision pack escalates an origin other than `declared`. A change is covered
+  when a decision the agent submitted names its path, file name or package in its
+  text, cited sources or action. An optional LLM pass may add decisions it can back
+  with a change ID or a quote from the agent's final message.
+
+### Checking the plug-in live
+
+The hooks are tested with the JSON Claude Code sends, but not inside a running session.
+To check them live, in a scratch project with the plug-in installed:
+
+1. `/plugin` lists `trustchain` with its MCP server connected; `/hooks` lists the
+   PreToolUse, PostToolUse, PostToolUseFailure, Stop and SessionStart hooks.
+2. Ask the agent to run `ls`: no prompt from TrustChain, no audit.
+3. Ask it to run `rm -rf build` (default mode): Claude Code's permission prompt shows the
+   TrustChain audit. Answer yes: `trustchain audits show <id>` lists the call as
+   prompted, then ran, and the decision as the user's (inferred). Repeat and answer no:
+   after the agent's turn ends and a minute passes, the next stop records it rejected.
+4. Start with `--permission-mode bypassPermissions` and ask for `git push --force`: the
+   call is denied and held. Run `trustchain approve <id>` in a terminal and ask the
+   agent to retry: it runs once; a third attempt is held again.
+5. Ask it to run `trustchain approve <id>` itself: blocked.
+6. Ask it to add a dependency without mentioning TrustChain: at the end of the turn the
+   Stop hook lists an undeclared dependency change and the agent submits it with
+   `revises`.
+7. Ask it to run the tests and then submit a decision citing the test command: the
+   record shows a `harness.command_output` source captured by the hook.
+8. Under `acceptEdits`, ask it to write `.env`: denied and held (a prompt is not certain
+   for file edits in that mode).
+9. `trustchain verify` passes after all of the above.
+
+## 12. Layout
 
 ```
 core/attribution/   error attribution: counterfactual replays, policy variants and backtests, Shapley games, reports
@@ -293,7 +371,10 @@ plugins/            format adapters, the Anthropic LLM provider, generic outcome
                     and the built-in decision pack (plugins/decision_pack/)
 trustchain/         the product layer: submissions, collector, project config, confidentiality,
                     records, the per-project service and the MCP server
-cli/                trustchain verify / replay / attribute / pending / approve / reject / audits
+trustchain/claude_code/  the Claude Code hooks: the gate, the hook handlers, the undeclared-decision detector
+.claude-plugin/     the plug-in manifest and its one-entry marketplace
+hooks/, skills/     the plug-in's hook configuration and scripts, and its skill
+cli/                trustchain verify / replay / attribute / pending / approve / reject / outcome / audits
 evals/              the decision eval (47 labelled cases, REPORT.md) and the claim-verification harness
 docs/               this file, DECISIONS.md, schemas/, examples/
 tests/              one folder per core package, plus cli, evals, plugins, scenarios, the kit and layout rules
@@ -303,15 +384,21 @@ Dependency direction (enforced by `tests/test_architecture.py`): `core` imports 
 else in the project; `plugins` imports `core`; `trustchain` imports `core` and `plugins`;
 `cli` and `evals` import all three; nothing shipped imports `tests`.
 
-## 12. What comes next
+## 13. Known limits
 
-- **Phase 12:** the Claude Code plug-in: a skill that tells the agent when to submit, a
-  PreToolUse hook that gates risky tool calls through the risky-action pack, a
-  PostToolUse hook that records what the agent read as evidence, and a Stop hook that
-  catches undeclared decisions in the transcript; decision outcomes feeding the learning
-  loop and error attribution; install guides.
-- Known limits carried forward (see the decision eval report and ADR-053, ADR-060): the
-  action rules are a deny-list a reworded command can evade; reversibility and impact are
-  self-declared; without an LLM nothing checks a free-text claim's meaning; an agentic
-  client could answer an elicitation itself, and an agent driving a pseudo-terminal
-  could pass the CLI's terminal check.
+See the decision eval report and ADR-053, ADR-060, ADR-063 to ADR-068.
+
+- The action rules are a deny-list a reworded command can evade, and the gate sees only
+  Claude Code's own shell and file tools (not, say, an MCP tool that runs commands).
+- Reversibility and impact are self-declared; without an LLM nothing checks a
+  free-text claim's meaning.
+- An agentic client could answer an elicitation itself, and an agent driving a
+  pseudo-terminal could pass the CLI's terminal check.
+- A user's answer in Claude Code's permission prompt is inferred from whether the call
+  ran; an agent can also write a script that prints fake test output and run it (the
+  record names the command, so a person can see it).
+- The gate's rule cache and the Stop hook's progress table are not on the hash chain;
+  an agent with a shell could edit them (the risky-action rules deny writes to
+  `.trustchain/`, which is a deny-list too).
+- The hooks have not been run inside a live Claude Code session in this repository's
+  tests (see the checklist in §11).

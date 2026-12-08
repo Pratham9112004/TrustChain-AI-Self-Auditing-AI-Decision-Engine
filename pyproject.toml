@@ -20,6 +20,7 @@ llm = [
 [project.scripts]
 trustchain = "cli.main:main_exit"
 trustchain-mcp = "trustchain.mcp_server:main"
+trustchain-hook = "trustchain.claude_code.hooks:main_exit"
 
 [dependency-groups]
 dev = [

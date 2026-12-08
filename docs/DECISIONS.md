@@ -679,3 +679,122 @@ the headline numbers (accuracy, unsafe auto-approvals, BLOCK precision and recal
 **Consequences.** The labels were written alongside the rules, so the eval measures
 conformance to intent on a small set, not accuracy in the wild. It already caught one
 rule bug (a credential pattern that missed `DB_PASSWORD = "..."`).
+
+## ADR-062: The repository is the Claude Code plug-in
+
+**Decision.** The repository root carries `.claude-plugin/plugin.json` (the MCP server),
+`hooks/hooks.json` and `skills/trustchain/SKILL.md`, plus a one-entry marketplace whose
+plug-in source is `.`. The MCP server and the hooks run from the plug-in's own uv
+environment, created from the lockfile by a SessionStart hook (`hooks/setup.sh`);
+`hooks/run.sh` runs the installed `trustchain-hook` script directly and falls back to
+`uv run`. A test checks the manifests against the code: versions, script names, hook
+events and tool matchers.
+**Rejected.** *A separate plug-in directory or repository:* a marketplace install
+copies only the plug-in's directory, so it could not reach the Python packages beside
+it. *Publishing to PyPI and `uvx`:* a release step the project does not need yet.
+**Consequences.** Installing needs uv on the PATH; the first session pays for `uv sync`.
+The other clients (Cursor, VS Code, Claude Desktop) use the same MCP server without the
+hooks.
+
+## ADR-063: Several processes share one database; the gate's quick check is cheap
+
+**Context.** The MCP server and every hook invocation are separate processes appending
+to the same hash-chained log. Every Bash and file-edit call passes through the
+PreToolUse hook, synchronously.
+**Decision.** File databases run in WAL mode with a 15-second busy timeout, and every
+transaction starts with `BEGIN IMMEDIATE`, so two writers that each read the chain's head
+cannot both append after it. The gate imports only the standard library and
+`core.action_match` (the matcher the trace itself uses, moved out of the contracts) and
+reads the project's effective action rules from a JSON cache keyed on the policy and
+pack files' sizes and modification times. A call no rule matches costs about 0.3 s, most
+of it Python start-up; a matched call loads the service and is audited (about 1 s more).
+**Rejected.** *A long-running daemon:* lower latency, but a process to manage and a socket
+to secure. *One file per writer:* the chain would no longer be one sequence.
+**Consequences.** A test races three processes appending to one log. The rule cache sits
+outside the hash chain; editing it could hide a rule from the gate (not from the audit
+of a submitted action). Writes to `.trustchain/` are denied by the risky-action pack,
+which is itself a deny-list.
+
+## ADR-064: Tool-call captures are logged records the agent did not write
+
+**Decision.** The PostToolUse and PostToolUseFailure hooks record each Bash, PowerShell,
+file and web tool call as a `ToolCapture` (observer, session, call ID, tool, target,
+input, whether it succeeded, output, output hash and length) in an append-only `captures`
+table, each appended to the hash-chained log in the same transaction. Shell and web
+output is kept up to 100,000 characters (hashed in full); file reads and writes keep only
+hashes, and what a write puts in a file is never stored as text. `verify_log` also checks
+that the lookup columns agree with the logged JSON. The hooks run asynchronously.
+**Rejected.** *Re-running commands to observe them:* side effects, and not the run the
+agent saw. *Reading the transcript file:* its format is internal to Claude Code.
+**Consequences.** A capture proves what ran and what it printed, not that the command
+was a meaningful check. An asynchronous capture can land after the agent's next call.
+
+## ADR-065: Gated tool calls are events; a person's approval covers one identical call
+
+**Decision.** A PreToolUse audit is an intercepted `risky_action` (origin
+`intercepted`), and what became of its call is a `tool_call` event: prompted, held,
+allowed, ran, failed, not run. The hook asks through Claude Code's permission prompt
+only in modes where a person surely sees it (`default`, `plan`, `auto`; `acceptEdits`
+for shell commands only); otherwise it denies and holds the audit for `trustchain
+approve`. A person's approval lets through one call with the same fingerprint (tool,
+whitespace-normalised command, normalised paths, content hash), once; an automatic
+approval never does. A prompted call that ran is recorded as the user's approval through
+`client_prompt`, marked as inferred; one that has not run a minute later, as their
+rejection.
+**Rejected.** *Always `ask`:* `dontAsk` and non-interactive runs turn it into a silent
+deny, and `bypassPermissions` might not ask a person at all. *A standing approval per
+command:* one approval would cover every later run.
+**Consequences.** Claude Code tells hooks nothing when a user denies a prompt, so the
+rejection is inferred from silence, after a delay. Whether `ask` prompts for file edits
+under `acceptEdits` was not verified, so those calls are held.
+
+## ADR-066: Captured command output is evidence; output the agent could have typed is not
+
+**Decision.** A command citation is matched to the latest capture of the same
+(whitespace-normalised) command in the last 24 hours. Its output becomes a
+`harness.command_output` source (prior Beta(7, 3)) that can support a claim, replacing
+anything the agent pasted; a pasted output that differs is noted on the record. A command
+that can print literal text (a printer such as `echo` or `Write-Output` at the start of
+any segment, a heredoc, an interpreter given inline code) stays `command.output`,
+self-reported. A cited command that was neither captured nor pasted is an unreadable
+citation and escalates. Web fetches stay self-reported.
+**Rejected.** *Treating every capture as independent:* `echo "12 passed"` would prove
+anything. *Never treating captures as evidence:* the main thing the hooks observe would
+be wasted.
+**Consequences.** The printer list is a deny-list: an agent can write a script that
+prints a fake result and run it. The record names the exact command.
+
+## ADR-067: Only a person's outcome reports are learned from; attribution runs per project
+
+**Decision.** `trustchain outcome <id> <status>` (interactive terminal, confirmed like
+`approve`, denied to the agent by the risky-action pack) records a person's report. A
+report of `held_up`, `reverted`, `failed` or `overruled` on an approved decision goes to
+the learning loop through the `decision_outcome` adapter (held up means going ahead was
+right; the others, wrong); revealed facts (`--fact FIELD=VALUE`) are checked against the
+sources the audit read. A report the loop refuses records nothing. Audits use the learned
+reliability registry; records show the calibration status. The agent's `report_outcome`
+is recorded but not learned from. `trustchain attribute` defaults to the project, in
+production mode, with the decision pack's attribution settings.
+**Rejected.** *Learning from the agent's reports:* the agent would grade its own
+decisions; no agent grades itself.
+**Consequences.** Learning needs a person to report outcomes, so it will be slow and
+sparse; calibration stays inactive until enough outcomes exist.
+
+## ADR-068: Undeclared decisions are detected at the end of the agent's turn
+
+**Decision.** The Stop hook reads the captures since its last check. Edits to files that
+usually carry a decision (dependency manifests, CI, container and infrastructure files,
+migrations; per-category globs, overridable in `hooks.decision_files`) and commands that
+add a dependency are changes. A change is covered when a decision the agent itself
+submitted names its path, file name or package in its title, decision, rationale, claim
+statements, cited sources or action (not in the config files every audit sweeps in).
+Uncovered changes become one detected decision per category (`origin: detected`), which
+every decision pack escalates (`declared_by_the_agent`). With an LLM configured, the
+model may add up to three decisions from the agent's final message; each must cite a
+real change or quote the message, or it is dropped. The hook blocks the stop once with
+the list, and asks the agent to resubmit each with `revises`.
+**Rejected.** *Parsing the transcript for decisions:* an internal format, and the agent's
+own words are what is being audited. *Blocking until submitted:* Claude Code caps
+consecutive stop blocks, and a person decides either way.
+**Consequences.** Coverage is a name match, so a decision that mentions a package in
+passing covers it, and decisions made only in prose are found only with an LLM.

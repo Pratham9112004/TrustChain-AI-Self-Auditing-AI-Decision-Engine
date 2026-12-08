@@ -1,0 +1,12 @@
+{
+  "name": "trustchain",
+  "owner": {"name": "Pratham-911"},
+  "description": "TrustChain: an independent audit layer for AI agent decisions.",
+  "plugins": [
+    {
+      "name": "trustchain",
+      "source": ".",
+      "description": "Audits the agent's decisions and risky tool calls, and records every audit for the user."
+    }
+  ]
+}

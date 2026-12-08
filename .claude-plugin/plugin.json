@@ -1,0 +1,19 @@
+{
+  "name": "trustchain",
+  "displayName": "TrustChain",
+  "version": "0.1.0",
+  "description": "An independent audit layer for the agent's decisions: submits architecture, technical and project decisions for audit, gates risky tool calls, captures what the agent ran as evidence, and catches decisions it made without submitting them.",
+  "author": {"name": "Pratham-911"},
+  "repository": "https://github.com/Pratham9112004/TrustChain-AI-Self-Auditing-AI-Decision-Engine",
+  "keywords": ["audit", "governance", "decisions", "safety", "mcp", "hooks"],
+  "mcpServers": {
+    "trustchain": {
+      "command": "uv",
+      "args": [
+        "run", "--quiet", "--frozen", "--no-dev",
+        "--project", "${CLAUDE_PLUGIN_ROOT}",
+        "trustchain-mcp", "--project", "${CLAUDE_PROJECT_DIR}"
+      ]
+    }
+  }
+}
