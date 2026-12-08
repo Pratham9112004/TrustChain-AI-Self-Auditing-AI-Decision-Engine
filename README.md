@@ -85,9 +85,25 @@ In Claude Code:
 /plugin install trustchain@trustchain
 ```
 
+In the VS Code extension, `/plugin` is not available: type `/plugins` to open **Manage
+plugins** and add the marketplace `Pratham9112004/trustchain` there, or run the same
+commands in a terminal as `claude plugin marketplace add ...` and `claude plugin install
+...`. Add `--scope project` to the install to enable TrustChain for the current project
+only.
+
 Start a new session: the first one sets up the plug-in's environment, which can take a
 minute. The hooks run through `bash`; on Windows that is the Git Bash from Git for
 Windows.
+
+If `/mcp` shows the trustchain server as failed in that first session, it most likely
+timed out while the environment was being set up: reconnect it from `/mcp` or start a
+new conversation. Claude Code gives an MCP server 30 seconds to start; on a slow machine
+TrustChain can need longer, so raise the limit in your Claude Code settings
+(`.claude/settings.json` or `~/.claude/settings.json`):
+
+```json
+{ "env": { "MCP_TIMEOUT": "120000" } }
+```
 
 Then install the `trustchain` command, which you use to approve or reject what the
 plug-in holds for you:
