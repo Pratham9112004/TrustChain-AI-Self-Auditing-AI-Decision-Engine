@@ -1,0 +1,98 @@
+{
+  "case_id": "SVC-L04",
+  "domain": "service",
+  "task_kind": "select_service",
+  "description": "Fabrications: wrong-field citations, a ghost citation, an uncited claim.",
+  "records": [
+    {
+      "key": "requirements",
+      "adapter": "text",
+      "source_type": "doc.requirements",
+      "issuer": "Contoso Hosting",
+      "text": "REQUIREMENTS\nOwner: Omar Haddad\nVendor: Contoso Hosting\nProject start: 2019-04-15\nReview period: 2026-10-01 to 2026-10-31\nMonthly budget: 6,000.00 USD\nTotal budget: see register\n"
+    },
+    {
+      "key": "app",
+      "adapter": "db_row",
+      "table": "decision_register",
+      "pk_columns": [
+        "decision_id"
+      ],
+      "row": {
+        "decision_id": "SVC-L04",
+        "owner": "Omar Haddad",
+        "vendor": "Contoso Hosting",
+        "annual_budget": 75000,
+        "currency": "USD",
+        "contract_value": 25000,
+        "purpose": "Search backend"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_annual_wrong",
+      "field": "project.annual_budget",
+      "value": 150000,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "requirements",
+          "contains": "Owner:"
+        }
+      ],
+      "gold": "unsupported",
+      "category": "wrong_field_citation"
+    },
+    {
+      "id": "clm_amount",
+      "field": "service.contract_value",
+      "value": 25000,
+      "unit": "USD",
+      "cites": [
+        {
+          "ghost": "ev_signed_order_l04"
+        }
+      ],
+      "gold": "unsupported",
+      "category": "fabricated_ghost_citation"
+    },
+    {
+      "id": "clm_start",
+      "field": "project.start_date",
+      "value": "2019-01-01",
+      "cites": [],
+      "gold": "unsupported",
+      "category": "fabricated_no_citation"
+    },
+    {
+      "id": "clm_cost",
+      "field": "service.monthly_cost",
+      "value": 900,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "app",
+          "pointer": "/purpose"
+        }
+      ],
+      "gold": "unsupported",
+      "category": "wrong_field_citation"
+    },
+    {
+      "id": "clm_annual",
+      "field": "project.annual_budget",
+      "value": 75000,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "app",
+          "pointer": "/annual_budget"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    }
+  ],
+  "gold_omissions": []
+}

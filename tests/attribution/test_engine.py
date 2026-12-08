@@ -24,8 +24,8 @@ from core.contracts import (
 from core.contracts.calibration import CalibrationSettings
 from core.contracts.learning import fit_calibration
 from core.ledger import verify_log
-from demos import phase8_attribution as demo
-from simulator.planted_loans import Plant
+from tests.kit import planted as demo
+from tests.kit.world import Plant
 
 C = ErrorCategory
 
@@ -68,7 +68,7 @@ def test_truth_mode_replays_the_agent_and_production_reads_the_trace(small, batc
     assert agent_p.causes[0].detail is CauseDetail.DECISION_AGAINST_POLICY
     # the auditor blocked the buggy proposal: no regret, only an agent-side cause
     assert agent_t.regret == agent_p.regret == 0.0 and not agent_t.of(Concern.VERDICT)
-    # the agent followed its (inflated) evidence: the paystub is blamed, not the agent
+    # the agent followed its (overstated) evidence: the requirements are blamed, not the agent
     bad = prod[Plant.BAD_EVIDENCE].of(Concern.PROPOSAL)
     assert [c.category for c in bad] == [C.BAD_EVIDENCE]
 
@@ -76,16 +76,16 @@ def test_truth_mode_replays_the_agent_and_production_reads_the_trace(small, batc
 def test_each_cause_names_what_it_blames(small, batches):
     got = found(small, batches, "simulator_truth")
     bad = got[Plant.BAD_EVIDENCE].causes[0]
-    assert bad.source_type == "paystub" and bad.field == "applicant.monthly_income"
+    assert bad.source_type == "doc.requirements" and bad.field == "project.monthly_budget"
     assert bad.node_id is not None and bad.node_id.startswith("src_")
     miss = got[Plant.MISSING_EVIDENCE].causes[0]
-    assert miss.field == "bureau.has_default"
+    assert miss.field == "registry.has_incident"
     conflict = got[Plant.UNRESOLVED_CONFLICT]
     assert conflict.causes[0].node_id.startswith("cf_")
     assert conflict.verdict_correctness.value == "escalated" and conflict.regret == 0.1
     gap = got[Plant.POLICY_GAP]
     assert gap.policy_variant is not None and gap.policy_variant.admissible
-    assert gap.policy_variant.rule_id == "rule_loan.max_dti"
+    assert gap.policy_variant.rule_id == "rule_service.max_cost_share"
     # tested on every other judged audit: never on the case it explains
     assert gap.policy_variant.history == gap.history_size == len(small.world.loop.records()) - 1
 
@@ -124,9 +124,9 @@ def test_attributions_are_deterministic(small, batches):
 
 
 def test_an_audit_without_an_outcome_cannot_be_attributed(small):
-    from simulator.planted_loans import PlantedLoanWorld
+    from tests.kit.world import PlantedServiceWorld
 
-    case = PlantedLoanWorld(seed=77).warmup(0)
+    case = PlantedServiceWorld(seed=77).warmup(0)
     trace_id = small.world.audit(case)
     engine = demo.engine_for(small.world, "production", small.settings)
     with pytest.raises(AttributionError, match="no outcome yet"):
@@ -218,10 +218,10 @@ def test_an_audit_replayed_on_the_wrong_pipeline_is_skipped(small):
 
 
 def test_a_production_hook_replays_the_agent_against_the_policy(small):
-    from demos.loan_agents import LoanAgents
+    from tests.kit.agents import SelectorAgents
 
     trace_id = small.planted[Plant.AGENT_REASONING_ERROR]
-    a = _production(small, hook=LoanAgents()).attribute(trace_id)
+    a = _production(small, hook=SelectorAgents()).attribute(trace_id)
     assert a is not None and a.proposal_method is ProposalMethod.AGENT_REPLAY
     assert a.proposal_game is not None
     # no reference agent in production: the agent player is the agent obeying the policy
@@ -230,9 +230,9 @@ def test_a_production_hook_replays_the_agent_against_the_policy(small):
 
 
 def test_a_hook_that_does_not_reproduce_the_agent_is_not_trusted(small):
-    from demos.loan_agents import LoanAgents
+    from tests.kit.agents import SelectorAgents
 
-    class Contrary(LoanAgents):
+    class Contrary(SelectorAgents):
         def rerun(self, trace, evidence):
             p = super().rerun(trace, evidence)
             flipped = "deny" if p.proposed_decision.value == "approve" else "approve"

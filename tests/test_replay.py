@@ -14,16 +14,14 @@ import sys
 from pathlib import Path
 
 from core.contracts import canonical_json
-from demos.mock_agent import propose
-from demos.phase1_skeleton import build_pipeline
+from tests.kit.component import propose, seed_pipeline
 
 ROOT = Path(__file__).resolve().parents[1]
 
 SCRIPT = """
 from core.contracts import canonical_json
-from demos.mock_agent import propose
-from demos.phase1_skeleton import build_pipeline
-print(canonical_json(build_pipeline().audit(propose()).trace.replay_view()))
+from tests.kit.component import propose, seed_pipeline
+print(canonical_json(seed_pipeline().audit(propose()).trace.replay_view()))
 """
 
 
@@ -43,6 +41,6 @@ def replay_in_subprocess(hash_seed: str) -> dict:
 
 
 def test_audit_is_identical_across_processes_and_hash_seeds():
-    here = json.loads(canonical_json(build_pipeline().audit(propose()).trace.replay_view()))
+    here = json.loads(canonical_json(seed_pipeline().audit(propose()).trace.replay_view()))
     for seed in ("0", "1", "4242"):
         assert replay_in_subprocess(seed) == here, f"PYTHONHASHSEED={seed}"

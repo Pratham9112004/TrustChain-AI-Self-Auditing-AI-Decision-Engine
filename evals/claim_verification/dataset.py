@@ -27,7 +27,6 @@ from plugins.adapters import (
     ToolOutputAdapter,
 )
 
-CASES_DIR = Path(__file__).resolve().parent / "cases"
 RECEIVED = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
 EXTRACTED = datetime(2026, 12, 1, 8, 0, 5, tzinfo=UTC)
 SUBMITTED = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
@@ -155,6 +154,7 @@ def build_case(data: dict[str, Any]) -> Case:
     )
 
 
-def load_cases(directory: Path = CASES_DIR) -> tuple[Case, ...]:
+def load_cases(directory: Path) -> tuple[Case, ...]:
+    """Every ``<directory>/<group>/*.json`` case, in path order."""
     paths = sorted(directory.glob("*/*.json"))
     return tuple(build_case(json.loads(p.read_text(encoding="utf-8"))) for p in paths)

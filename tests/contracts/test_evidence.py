@@ -36,7 +36,7 @@ def test_evidence_needs_timezone_aware_provenance_time():
 
 
 def test_source_case_id_is_explicit():
-    base = {"id": "src_1", "source_type": "paystub", "received_at": T0}
+    base = {"id": "src_1", "source_type": "requirements_doc", "received_at": T0}
     base["content_hash"] = content_hash("raw")
     with pytest.raises(ValidationError, match="case_id"):
         Source.model_validate(base)  # must say None explicitly for shared data

@@ -12,24 +12,19 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-INTERNAL = {"core", "plugins", "sdk", "api", "cli", "simulator", "demos", "tests", "evals"}
+INTERNAL = {"core", "plugins", "cli", "tests", "evals"}
 
 #: What each package may import from the project (prefix match on dotted module names).
+#: Nothing shipped may import ``tests`` (the test kit is a fixture, ADR-048).
 ALLOWED: dict[str, set[str]] = {
     # The auditor core is domain-agnostic and knows nothing about agents or ground truth.
     "core": {"core"},
-    # Domain plugins build on the core.
+    # Plugins (format and outcome adapters, LLM providers) build on the core.
     "plugins": {"core", "plugins"},
-    # The agent-side SDK sees only the public contracts, never auditor internals.
-    "sdk": {"core.contracts", "sdk"},
-    # The service wires core and plugins together.
-    "api": {"core", "plugins", "api"},
-    # Operator tools (verify the log, replay audits) wire core and the shipped plugins.
+    # Operator tools (verify the log, replay audits, attribute errors) wire core and plugins.
     "cli": {"core", "plugins", "cli"},
-    # Offline evaluations run the auditor on labelled data; they never see the simulator.
+    # Offline evaluations run the auditor on labelled data.
     "evals": {"core", "plugins", "evals"},
-    # The simulator emits contract objects; nothing may import it (it holds ground truth).
-    "simulator": {"core.contracts", "simulator"},
 }
 
 
@@ -64,11 +59,17 @@ def test_package_dependency_rules(package):
 
 
 def test_checker_catches_violations():
-    src = "import simulator.truth\nfrom core.engine import x\nfrom core.contracts import y\n"
-    assert violations("sdk", src) == ["simulator.truth", "core.engine"]
-    assert violations("core", "from plugins.loan import rules") == ["plugins.loan"]
+    src = "import tests.kit\nfrom cli.main import x\nfrom core.contracts import y\n"
+    assert violations("plugins", src) == ["tests.kit", "cli.main"]
+    assert violations("core", "from plugins.outcomes import x") == ["plugins.outcomes"]
     assert violations("core", "from . import sibling\nimport json") == []
-    assert violations("api", "from core.contracts import AuditTrace") == []
+    assert violations("evals", "from core.contracts import AuditTrace") == []
+
+
+def test_removed_packages_stay_removed():
+    """The REST service, SDK, simulators, demos and UI went in Phase 10 (ADR-047, ADR-048)."""
+    for gone in ("api", "sdk", "simulator", "demos", "frontend"):
+        assert not (ROOT / gone).exists(), gone
 
 
 @pytest.mark.parametrize(
@@ -78,14 +79,13 @@ def test_checker_catches_violations():
         "core/engine/stages",
         "core/engine/artifacts.py",
         "core/contracts/summary.py",
+        "core/contracts/attribution.py",
+        "core/contracts/calibration.py",
+        "core/contracts/learning.py",
         "core/explain/template.py",
         "core/explain/llm.py",
         "core/ledger/log.py",
         "core/replay/replay.py",
-        "cli/main.py",
-        "cli/catalog.py",
-        "demos/phase6_verdict.py",
-        "docs/PHASE6_DECISIONS.md",
         "core/evidence/adapter.py",
         "core/evidence/sql_store.py",
         "core/evidence/reliability.py",
@@ -99,96 +99,54 @@ def test_checker_catches_violations():
         "core/verification/observe.py",
         "core/verification/verifier.py",
         "core/verification/omissions.py",
+        "core/verification/usable.py",
         "core/verification/llm/entailment.py",
         "core/verification/llm/citations.py",
         "core/verification/llm/cache.py",
-        "plugins/llm/anthropic.py",
-        "plugins/verification_packs/expense.yaml",
-        "plugins/verification_packs/loan.yaml",
-        "evals/claim_verification/dataset.py",
-        "plugins/policy_packs",
-        "plugins/policy_packs/expense.yaml",
-        "plugins/policy_packs/loan.yaml",
-        "plugins/source_priors/loan.yaml",
         "core/conflicts/detect.py",
         "core/policy/pack.py",
         "core/policy/evaluate.py",
         "core/policy/missing.py",
-        "core/verification/usable.py",
-        "demos/phase4_policy.py",
-        "docs/PHASE4_DECISIONS.md",
-        "docs/PHASE7_DECISIONS.md",
-        "docs/reports/phase7_learning.md",
-        "docs/reports/phase7/longitudinal.csv",
-        "docs/schemas/feedback_result.schema.json",
         "core/feedback/loop.py",
-        "core/contracts/calibration.py",
-        "core/contracts/learning.py",
-        "plugins/outcomes/loan.py",
-        "plugins/outcomes/decision.py",
-        "simulator/loan_world.py",
-        "demos/phase7_learning.py",
-        "core/contracts/attribution.py",
         "core/attribution",
         "core/attribution/counterfactual.py",
         "core/attribution/engine.py",
         "core/attribution/variants.py",
         "core/attribution/report.py",
         "core/attribution/store.py",
-        "plugins/attribution/loan.yaml",
-        "plugins/attribution/expense.yaml",
-        "simulator/planted_loans.py",
-        "demos/loan_agents.py",
-        "demos/phase8_attribution.py",
-        "docs/PHASE8_DECISIONS.md",
-        "docs/reports/phase8_attribution.md",
-        "docs/reports/phase8/planted.csv",
-        "docs/examples/error_attribution.example.json",
-        "simulator/refund_world.py",
-        "simulator/code_review_world.py",
-        "simulator/support_qa_world.py",
-        "plugins/adapters/refund_case.py",
-        "plugins/adapters/code_review_case.py",
-        "plugins/adapters/support_case.py",
-        "plugins/outcomes/refund.py",
-        "plugins/outcomes/code_review.py",
-        "plugins/outcomes/support_qa.py",
-        "plugins/policy_packs/refund.yaml",
-        "plugins/policy_packs/code_review.yaml",
-        "plugins/policy_packs/support_qa.yaml",
-        "plugins/verification_packs/refund.yaml",
-        "plugins/verification_packs/code_review.yaml",
-        "plugins/verification_packs/support_qa.yaml",
-        "plugins/source_priors/refund.yaml",
-        "plugins/source_priors/code_review.yaml",
-        "plugins/source_priors/support_qa.yaml",
-        "plugins/attribution/refund.yaml",
-        "plugins/attribution/code_review.yaml",
-        "plugins/attribution/support_qa.yaml",
-        "demos/phase9",
-        "demos/phase9_domains.py",
-        "demos/phase9_report.py",
-        "docs/PHASE9_DECISIONS.md",
-        "docs/reports/phase9_domains.md",
-        "docs/reports/phase9/cases.csv",
-        "plugins/adapters",
         "plugins/adapters/text_document.py",
         "plugins/adapters/tool_output.py",
         "plugins/adapters/db_row.py",
         "plugins/adapters/api_response.py",
-        "plugins/source_priors/expense.yaml",
-        "sdk/decorator.py",
-        "sdk/transport.py",
-        "api/app.py",
-        "demos/mock_agent.py",
-        "demos/phase2_evidence.py",
-        "simulator",
-        "frontend",
+        "plugins/llm/anthropic.py",
+        "plugins/outcomes/decision.py",
+        "cli/main.py",
+        "cli/catalog.py",
+        "evals/claim_verification/dataset.py",
+        "evals/claim_verification/run.py",
+        "tests/kit/plugins/policy_packs/component.yaml",
+        "tests/kit/plugins/policy_packs/service.yaml",
+        "tests/kit/plugins/verification_packs/component.yaml",
+        "tests/kit/plugins/verification_packs/service.yaml",
+        "tests/kit/plugins/source_priors/component.yaml",
+        "tests/kit/plugins/source_priors/service.yaml",
+        "tests/kit/plugins/attribution/component.yaml",
+        "tests/kit/plugins/attribution/service.yaml",
+        "tests/kit/eval_cases/component",
+        "tests/kit/eval_cases/service",
+        "tests/kit/world.py",
+        "tests/kit/agents.py",
+        "tests/kit/learning.py",
+        "tests/kit/planted.py",
         "docs/ARCHITECTURE.md",
         "docs/DECISIONS.md",
+        "docs/PHASE10_DECISIONS.md",
         "docs/schemas/audit_trace.schema.json",
         "docs/schemas/audited_decision.schema.json",
+        "docs/schemas/feedback_result.schema.json",
         "docs/examples/audit_trace.example.json",
+        "docs/examples/outcome.example.json",
+        "docs/examples/error_attribution.example.json",
         "Makefile",
         "pyproject.toml",
         ".github/workflows/ci.yml",

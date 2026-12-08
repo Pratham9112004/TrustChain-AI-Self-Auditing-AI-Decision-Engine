@@ -1,4 +1,6 @@
-"""Policy packs: loading, validation, versions, and the registry by task kind."""
+"""Policy packs: loading, validation, versions, and the registry by task kind.
+
+The packs on disk are the test kit's (``tests/kit/plugins/policy_packs``)."""
 
 from __future__ import annotations
 
@@ -9,7 +11,10 @@ import pytest
 from core.contracts import ForbiddenRule, HumanApprovalRule, RuleKind
 from core.policy.pack import DEFAULT_MIN_MARGIN, PolicyPack, PolicyPackError, PolicyRegistry
 from core.verification.pack import PackRegistry
-from tests.policy.builders import POLICY_PACKS, VERIFICATION_PACKS
+from tests.kit import PLUGINS
+
+POLICY_PACKS = PLUGINS / "policy_packs"
+VERIFICATION_PACKS = PLUGINS / "verification_packs"
 
 RULE = {
     "id": "rule_t.max",
@@ -22,7 +27,7 @@ RULE = {
     "severity": "hard",
     "on_fail": "deny",
 }
-SHIPPED = ["code_review", "expense", "loan", "refund", "support_qa"]
+KIT = ["component", "service"]
 PACK = {"pack": "t", "task_kinds": ["demo"], "rules": [RULE]}
 
 
@@ -30,7 +35,7 @@ def load(**patch: Any) -> PolicyPack:
     return PolicyPack.from_mapping({**PACK, **patch})
 
 
-# ---------------------------------------------------------------------- the shipped packs
+# ---------------------------------------------------------------------- the kit's packs
 
 
 @pytest.fixture(scope="module")
@@ -38,33 +43,33 @@ def registry() -> PolicyRegistry:
     return PolicyRegistry.from_dir(POLICY_PACKS)
 
 
-def test_shipped_packs_load_for_their_task_kinds(registry):
-    assert [p.pack for p in registry.packs] == SHIPPED
-    assert registry.for_task("expense_reimbursement").pack == "expense"
-    assert registry.for_task("loan_underwriting").pack == "loan"
+def test_kit_packs_load_for_their_task_kinds(registry):
+    assert [p.pack for p in registry.packs] == KIT
+    assert registry.for_task("adopt_component").pack == "component"
+    assert registry.for_task("select_service").pack == "service"
     assert registry.for_task("unknown") is None
 
 
-def test_shipped_packs_use_every_rule_kind(registry):
+def test_kit_packs_use_every_rule_kind(registry):
     kinds = {RuleKind(r.kind) for p in registry.packs for r in p.rules}
     assert kinds == set(RuleKind)
 
 
-def test_shipped_rules_read_only_fields_their_domain_declares(registry):
+def test_kit_rules_read_only_fields_their_pack_declares(registry):
     verification = PackRegistry.from_dir(VERIFICATION_PACKS)
     for pack in registry.packs:
         domain = verification.for_task(pack.task_kinds[0])
         assert pack.unknown_fields(set(domain.fields)) == []
 
 
-def test_shipped_human_approval_and_forbidden_rules(registry):
-    loan = registry.for_task("loan_underwriting")
-    review = loan.rule("rule_loan.large_loan_review")
+def test_kit_human_approval_and_forbidden_rules(registry):
+    service = registry.for_task("select_service")
+    review = service.rule("rule_service.large_contract_review")
     assert isinstance(review, HumanApprovalRule)
     assert (review.above, review.unit) == (50000, "USD")
-    no_deny = loan.rule("rule_loan.no_auto_deny")
-    assert isinstance(no_deny, ForbiddenRule) and no_deny.decisions == ("deny",)
-    assert loan.rule("rule_loan.ghost") is None
+    no_reject = service.rule("rule_service.no_auto_reject")
+    assert isinstance(no_reject, ForbiddenRule) and no_reject.decisions == ("deny",)
+    assert service.rule("rule_service.ghost") is None
 
 
 # ---------------------------------------------------------------------- validation
@@ -178,9 +183,9 @@ def test_confidence_settings_are_part_of_the_pack_version():
     assert load().version == load(confidence={"escalation_threshold": 0.5}).version
 
 
-def test_shipped_packs_state_their_threshold():
+def test_kit_packs_state_their_threshold():
     packs = PolicyRegistry.from_dir(POLICY_PACKS).packs
-    assert sorted(p.pack for p in packs) == SHIPPED
+    assert sorted(p.pack for p in packs) == KIT
     for pack in packs:
         assert "confidence" in pack.model_fields_set  # stated, not defaulted
         assert pack.confidence.escalation_threshold == 0.5

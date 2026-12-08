@@ -1,0 +1,80 @@
+# Verification pack of the test kit: adopting a component from a vendor quote.
+#
+# Synthetic, for tests only. It tells the auditor how to read its OWN observations from
+# the evidence (the field map under `sources`), how to compare values (types, units,
+# tolerances), which facts are material (an agent that leaves them out has omitted
+# something), and how to recompute derived values. Nothing here is learned.
+
+pack: component
+task_kinds: [adopt_component]
+description: Component adoptions backed by a vendor quote, a request row, a design review and an FX tool.
+
+fields:
+  quote.total:
+    type: number
+    description: Total quoted price, in the quote's currency.
+    tolerance: {abs: 0.005}
+  quote.currency: {type: string}
+  quote.support_fee:
+    type: number
+    tolerance: {abs: 0.005}
+  quote.exit_fee:
+    type: number
+    description: A fee for leaving the vendor; it shapes the decision, so always material.
+    tolerance: {abs: 0.005}
+    material: always
+  quote.date: {type: date}
+  component.category: {type: string}
+  component.owner_id: {type: string}
+  quote.vendor:
+    type: entity
+    aliases:
+      Example Cloud Berlin: [Example Cloud, Example Cloud Berlin GmbH]
+  review.approved:
+    type: boolean
+    true_values: [approved, approve]
+    false_values: [rejected, denied, declined]
+    material: {when: {op: eq, value: false}}
+  quote.fx_rate_eur_usd:
+    type: number
+    tolerance: {abs: 0.00005}
+  quote.total_usd:
+    type: number
+    unit: USD
+    tolerance: {abs: 0.01}
+  component.purpose: {type: text}
+  quote.within_budget: {type: boolean}
+
+sources:
+  vendor_quote:
+    text:
+      - field: quote.total
+        pattern: '^Total:\s*(?P<value>.+?)(?:\s+(?P<unit>[A-Z]{3}))?\s*$'
+      - field: quote.support_fee
+        pattern: '^Support fee:\s*(?P<value>.+?)(?:\s+(?P<unit>[A-Z]{3}))?\s*$'
+      - field: quote.exit_fee
+        pattern: '^(?:Exit|Early exit)\b[^:]*:\s*(?P<value>.+?)(?:\s+(?P<unit>[A-Z]{3}))?\s*$'
+      - field: quote.date
+        pattern: '^Date:\s*(?P<value>.+?)\s*$'
+      - field: quote.vendor
+        pattern: '^Vendor:\s*(?P<value>.+?)\s*$'
+  db.component_requests:
+    json:
+      /amount: {field: quote.total, unit_pointer: /currency}
+      /currency: quote.currency
+      /category: component.category
+      /owner_id: component.owner_id
+  api.design_reviews:
+    json:
+      /body/decision: review.approved
+  tool.currency.convert:
+    json:
+      /rate: quote.fx_rate_eur_usd
+      /result: {field: quote.total_usd, unit_pointer: /to}
+
+derivations:
+  fx_convert_v1:
+    op: product
+    inputs: [quote.total, quote.fx_rate_eur_usd]
+    output: quote.total_usd
+    round: 2

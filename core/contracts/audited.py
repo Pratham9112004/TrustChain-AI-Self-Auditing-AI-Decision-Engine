@@ -1,8 +1,9 @@
-"""AuditedDecision: what an agent integration gets back from the auditor (ADR-014).
+"""AuditedDecision: what an agent integration gets back from the auditor.
 
-The SDK and ``POST /audit`` both return this. It wraps the full ``AuditTrace``, and
-repeats the trace ID, the verdict, the proposed action and whether it may run at the top
-level, so that a client in any language can act on the result without walking the trace.
+``AuditPipeline.audit`` returns this, and so does every integration. It wraps the full
+``AuditTrace``, and repeats the trace ID, the verdict, the proposed action and whether
+it may run at the top level, so that a client in any language can act on the result
+without walking the trace.
 The repeated fields must match the trace, so they can't disagree with it.
 
 ``calibrated_confidence`` (ADR-039) is set only by a deployment that learns from
@@ -93,8 +94,8 @@ class AuditedDecision(Contract):
 
 
 class AuditRequest(Contract):
-    """``POST /audit/sampled``: a proposal plus re-runs of the same agent on the same
-    task, for the self-consistency component of confidence (ADR-029)."""
+    """A proposal plus re-runs of the same agent on the same task (ADR-030), for the
+    self-consistency component of confidence (ADR-029)."""
 
     proposal: DecisionProposal
     samples: tuple[DecisionProposal, ...] = Field(

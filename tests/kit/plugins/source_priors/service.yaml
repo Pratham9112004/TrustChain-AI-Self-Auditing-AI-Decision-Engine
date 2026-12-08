@@ -1,0 +1,20 @@
+# Source reliability priors of the test kit: service selection.
+#
+# HAND-SET ASSUMPTIONS, not learned values (see component.yaml). They weigh conflicting
+# evidence until the learning loop updates them from outcomes.
+
+default: {alpha: 1, beta: 1}
+
+priors:
+  doc.requirements:
+    alpha: 8
+    beta: 2
+    note: Written by the project owner; sometimes out of date or optimistic.
+  db.decision_register:
+    alpha: 6
+    beta: 4
+    note: Typed in by the proposing team; self-reported figures are often rounded or optimistic.
+  api.vendor_registry:
+    alpha: 19
+    beta: 1
+    note: Vendor registry system of record for trust scores and billed costs.

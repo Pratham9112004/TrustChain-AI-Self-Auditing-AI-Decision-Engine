@@ -1,13 +1,13 @@
 {
-  "id": "out_app_2026_0042",
-  "trace_id": "trc_app_2026_0042_a1",
-  "case_id": "APP-2026-0042",
+  "id": "out_dec_2026_0042",
+  "trace_id": "trc_dec_2026_0042_a1",
+  "case_id": "DEC-2026-0042",
   "observed_at": "2027-11-15T00:00:00Z",
-  "target": "loan.default_12m",
+  "target": "service.rollback_90d",
   "actual": true,
   "revealed_facts": {
-    "applicant.annual_income": 68000,
-    "applicant.employment_status": "part_time"
+    "project.annual_budget": 68000,
+    "service.support_tier": "business"
   },
   "reported_by": "simulator"
 }

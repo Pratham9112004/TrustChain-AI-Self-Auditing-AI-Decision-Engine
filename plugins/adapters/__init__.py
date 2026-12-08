@@ -1,7 +1,8 @@
 """Format adapters: raw documents, tool outputs, DB rows, API responses -> Sources/Evidence.
 
 Each implements ``core.evidence.EvidenceAdapter``. They know formats, not domains;
-domain-specific parsers (e.g. a paystub field extractor) would sit next to them.
+parsers for one kind of record (e.g. a field extractor for a vendor quote) would sit
+next to them.
 """
 
 from __future__ import annotations

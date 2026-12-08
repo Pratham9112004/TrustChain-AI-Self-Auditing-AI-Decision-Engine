@@ -2,16 +2,21 @@
 
     uv run python -m cli verify --db audit.db [--expect-head sha256:...]
     uv run python -m cli replay --db audit.db TRACE_ID [TRACE_ID ...] [--live-store]
-    uv run python -m cli replay --db audit.db --all
-    uv run python -m cli attribute --db audit.db --all [--save] [--report]
-    uv run python -m cli attribute --db audit.db --verify
+    uv run python -m cli replay --db audit.db --all [--plugins DIR]
+    uv run python -m cli attribute --db audit.db --all [--save] [--report] [--plugins DIR]
+    uv run python -m cli attribute --db audit.db --verify [--plugins DIR]
+
+``--plugins`` names the directory whose packs, priors and attribution settings the
+audits were made with (``policy_packs/``, ``verification_packs/``, ``source_priors/``,
+``attribution/``); it defaults to the shipped ``plugins/``.
 
 ``attribute`` works in production mode (the facts the outcomes revealed, realized-regret
 policy backtests, agent errors read from the trace). ``--verify`` re-derives every stored
 production attribution: one made on the same judged history must come out the same.
 
 Exit codes: 0 when the log verifies / every replay is identical / every attribution
-re-derives, 1 otherwise, 2 for a usage error (e.g. no such database file).
+re-derives, 1 otherwise, 2 for a usage error (e.g. no such database file or plugin
+directory).
 """
 
 from __future__ import annotations
@@ -43,6 +48,8 @@ from core.storage import Database
 from core.verification.pack import PackRegistry
 from plugins.outcomes import default_outcome_adapters
 
+PLUGINS_HELP = "plugin directory the audits were made with (default: the shipped plugins/)"
+
 
 class UsageError(Exception):
     """A bad command line (exit code 2)."""
@@ -54,6 +61,12 @@ def _open(path: str) -> Database:
     return Database.at(path)
 
 
+def _plugins(path: str | Path) -> Path:
+    if not Path(path).is_dir():
+        raise UsageError(f"error: no plugins directory at {path}")
+    return Path(path)
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     with _open(args.db) as db:
         report = verify_log(db, expect_head=args.expect_head)
@@ -63,6 +76,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 def cmd_replay(args: argparse.Namespace) -> int:
     ok = True
+    plugins = _plugins(args.plugins)
     with _open(args.db) as db:
         repo = GraphRepository(db)
         ids = repo.trace_ids() if args.all else tuple(args.trace_ids)
@@ -84,14 +98,18 @@ def cmd_replay(args: argparse.Namespace) -> int:
                 ok = False
                 continue
             live = SqlEvidenceStore(db) if args.live_store else None
-            report = replay(trace, lambda store, t=trace: pipeline_for(t, store, db), store=live)
+            report = replay(
+                trace,
+                lambda store, t=trace: pipeline_for(t, store, db, plugins=plugins),
+                store=live,
+            )
             print(report.render())
             ok = ok and report.identical
     return 0 if ok else 1
 
 
-def _engine(db: Database, repo: GraphRepository) -> AttributionEngine:
-    packs = PackRegistry.from_dir(PLUGINS / "verification_packs")
+def _engine(db: Database, repo: GraphRepository, plugins: Path) -> AttributionEngine:
+    packs = PackRegistry.from_dir(plugins / "verification_packs")
     # the base priors only matter for future audits; attribution reads the stored history
     loop = LearningLoop(repo, SourceRegistry(), default_outcome_adapters(), packs=packs)
     cache: dict[str, AuditPipeline] = {}
@@ -99,13 +117,13 @@ def _engine(db: Database, repo: GraphRepository) -> AttributionEngine:
     def made_with(trace: AuditTrace) -> AuditPipeline:
         key = trace.component_versions.model_dump_json()
         if key not in cache:
-            cache[key] = pipeline_for(trace, InMemoryEvidenceStore(), db)
+            cache[key] = pipeline_for(trace, InMemoryEvidenceStore(), db, plugins=plugins)
         return cache[key]
 
     return AttributionEngine(
         loop,
         made_with,
-        settings=AttributionRegistry.from_dir(PLUGINS / "attribution"),
+        settings=AttributionRegistry.from_dir(plugins / "attribution"),
         reference=ProductionReference(),
         store=AttributionStore(repo),
     )
@@ -118,9 +136,10 @@ def _line(a: ErrorAttribution) -> str:
 
 
 def cmd_attribute(args: argparse.Namespace) -> int:
+    plugins = _plugins(args.plugins)
     with _open(args.db) as db:
         repo = GraphRepository(db)
-        engine = _engine(db, repo)
+        engine = _engine(db, repo, plugins)
         if args.verify:
             return _verify_attributions(engine)
         if not args.all and not args.trace_ids:
@@ -194,6 +213,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="resolve evidence from the database's evidence store instead of the trace",
     )
+    r.add_argument("--plugins", default=str(PLUGINS), help=PLUGINS_HELP)
     r.set_defaults(func=cmd_replay)
 
     a = sub.add_parser("attribute", help="attribute judged audits to causes (production mode)")
@@ -205,6 +225,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument(
         "--verify", action="store_true", help="re-derive the stored attributions and compare"
     )
+    a.add_argument("--plugins", default=str(PLUGINS), help=PLUGINS_HELP)
     a.set_defaults(func=cmd_attribute)
     return parser
 

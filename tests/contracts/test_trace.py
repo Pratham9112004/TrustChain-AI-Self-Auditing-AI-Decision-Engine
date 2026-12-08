@@ -16,11 +16,11 @@ from tests.contracts.builders import build, evidence, expect_invalid, seal
 
 def test_hand_written_example_validates(example_trace):
     t = example_trace
-    assert t.case_id == "APP-2026-0042"
+    assert t.case_id == "DEC-2026-0042"
     assert t.proposal.proposed_decision is Decision.APPROVE
     assert t.verdict.code is VerdictCode.ESCALATE_TO_HUMAN
     assert not t.verdict.may_execute and t.verdict.requires_human
-    assert t.unresolved_refs == ("ev_employer_letter",)
+    assert t.unresolved_refs == ("ev_vendor_sla_letter",)
 
 
 def test_minimal_approve_trace_validates(minimal):
@@ -32,10 +32,10 @@ def test_minimal_approve_trace_validates(minimal):
 def test_example_blockers_are_exactly_the_recomputed_ones(example_trace):
     computed = {b.key for b in example_trace.compute_blockers()}
     assert computed == {
-        ("policy_not_evaluable", "pr_employment_status"),
-        ("unresolved_conflict", "cf_income"),
-        ("blocking_missing_info", "mi_employment_status"),
-        ("unresolved_reference", "ev_employer_letter"),
+        ("policy_not_evaluable", "pr_support_tier"),
+        ("unresolved_conflict", "cf_budget"),
+        ("blocking_missing_info", "mi_support_tier"),
+        ("unresolved_reference", "ev_vendor_sla_letter"),
         ("low_confidence", None),
     }
 
@@ -46,27 +46,26 @@ def test_example_blockers_are_exactly_the_recomputed_ones(example_trace):
 def test_every_auditor_edge_resolves_and_only_agent_edges_dangle(example_trace):
     nodes = example_trace.nodes()
     dangling = [e for e in example_trace.references() if e.target not in nodes]
-    assert {e.target for e in dangling} == {"ev_employer_letter"}
-    assert {e.source for e in dangling} == {"prop_underwriter_0042", "clm_employment"}
+    assert {e.target for e in dangling} == {"ev_vendor_sla_letter"}
+    assert {e.source for e in dangling} == {"prop_selector_0042", "clm_support_tier"}
 
 
 def test_references_cover_each_relation_kind(example_trace):
     edges = set(example_trace.references())
-    assert Edge("ev_paystub_salary", "src_paystub_2026_10", EdgeRelation.EXCERPT_OF) in edges
-    assert Edge("cv_income", "obs_salary", EdgeRelation.COMPARED_WITH) in edges
-    assert Edge("tc_bureau_pull", "src_bureau_2026_11", EdgeRelation.PRODUCED) in edges
-    assert Edge("vd_app_2026_0042", "cf_income", EdgeRelation.BLOCKED_BY) in edges
-    assert Edge("vd_app_2026_0042", "prop_underwriter_0042", EdgeRelation.JUDGES) in edges
-    assert Edge("pred_default_12m", "obs_dti", EdgeRelation.USES) in edges
     assert (
-        Edge("mi_employment_status", "rule_loan.employment_status", EdgeRelation.REQUIRED_BY)
-        in edges
+        Edge("ev_requirements_budget", "src_requirements_2026_10", EdgeRelation.EXCERPT_OF) in edges
     )
-    assert Edge("vd_app_2026_0042", "cf_income", EdgeRelation.WEIGHED) in edges
-    assert Edge("prop_underwriter_0042", "rule_loan.max_dti", EdgeRelation.CITES) in edges
+    assert Edge("cv_budget", "obs_budget", EdgeRelation.COMPARED_WITH) in edges
+    assert Edge("tc_registry_pull", "src_registry_2026_11", EdgeRelation.PRODUCED) in edges
+    assert Edge("vd_dec_2026_0042", "cf_budget", EdgeRelation.BLOCKED_BY) in edges
+    assert Edge("vd_dec_2026_0042", "prop_selector_0042", EdgeRelation.JUDGES) in edges
+    assert Edge("pred_rollback_90d", "obs_cost_share", EdgeRelation.USES) in edges
+    assert Edge("mi_support_tier", "rule_service.support_tier", EdgeRelation.REQUIRED_BY) in edges
+    assert Edge("vd_dec_2026_0042", "cf_budget", EdgeRelation.WEIGHED) in edges
+    assert Edge("prop_selector_0042", "rule_service.max_cost_share", EdgeRelation.CITES) in edges
     # unresolved references and LOW_CONFIDENCE never become BLOCKED_BY edges
     blocked = {e.target for e in edges if e.relation is EdgeRelation.BLOCKED_BY}
-    assert "ev_employer_letter" not in blocked
+    assert "ev_vendor_sla_letter" not in blocked
 
 
 def test_conflict_resolution_is_an_edge(minimal):
@@ -78,11 +77,11 @@ def test_conflict_resolution_is_an_edge(minimal):
 def test_nodes_include_both_parties(example_trace):
     nodes = example_trace.nodes()
     for nid in (
-        "prop_underwriter_0042",
-        "clm_income",
-        "tc_bureau_pull",
-        "obs_dti",
-        "vd_app_2026_0042",
+        "prop_selector_0042",
+        "clm_budget",
+        "tc_registry_pull",
+        "obs_cost_share",
+        "vd_dec_2026_0042",
     ):
         assert nid in nodes
     assert len(nodes) == 38
@@ -90,13 +89,13 @@ def test_nodes_include_both_parties(example_trace):
 
 def test_usable_claims_are_observations_plus_supported_agent_claims(example_trace):
     usable = example_trace.usable_claim_ids()
-    assert {"clm_income", "clm_monthly_debt", "obs_salary"} <= usable
-    assert "clm_employment" not in usable
+    assert {"clm_budget", "clm_monthly_cost", "obs_budget"} <= usable
+    assert "clm_support_tier" not in usable
 
 
 def test_verification_lookup(example_trace):
-    assert example_trace.verification_of("clm_employment").status.value == "unsupported"
-    assert example_trace.verification_of("clm_employment").reason.value == (
+    assert example_trace.verification_of("clm_support_tier").status.value == "unsupported"
+    assert example_trace.verification_of("clm_support_tier").reason.value == (
         "no_resolvable_citation"
     )
     assert example_trace.verification_of("clm_nope") is None
@@ -634,9 +633,9 @@ def test_verdict_cannot_invent_blockers(minimal):
 
 def test_verdict_cannot_hide_blockers(example):
     example["verdict"]["blockers"] = [
-        b for b in example["verdict"]["blockers"] if b["subject"] != "cf_income"
+        b for b in example["verdict"]["blockers"] if b["subject"] != "cf_budget"
     ]
-    expect_invalid(example, "verdict misses blocker \\('unresolved_conflict', 'cf_income'\\)")
+    expect_invalid(example, "verdict misses blocker \\('unresolved_conflict', 'cf_budget'\\)")
 
 
 def test_example_cannot_be_flipped_to_allow(example):
@@ -648,7 +647,7 @@ def test_verdict_cannot_hide_warnings(example):
     example["verdict"]["warnings"] = []
     example["verdict"]["code"] = "escalate_to_human"
     expect_invalid(
-        example, r"verdict misses warning \('claim_unsupported', 'cv_employment'\)", derive=False
+        example, r"verdict misses warning \('claim_unsupported', 'cv_support_tier'\)", derive=False
     )
 
 

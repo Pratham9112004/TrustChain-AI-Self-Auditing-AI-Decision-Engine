@@ -1,0 +1,79 @@
+# Policy pack of the test kit: adopting a component. Synthetic policy, for tests only.
+#
+# Every rule is one of five generic kinds (threshold, required_evidence, forbidden,
+# human_approval, source_requirement); the auditor core knows the kinds, this file
+# supplies the fields, limits and names. Rules are evaluated only on what the audit
+# established (auditor observations and SUPPORTED agent claims), never on what the
+# agent merely asserts. Rule IDs are namespaced by the pack.
+
+pack: component
+task_kinds: [adopt_component]
+description: Price limits, reviews and controls for adopting a component.
+
+# A conflict between sources is settled by reliability only when the stronger side's
+# share beats the other's by at least this much (see core/conflicts/detect.py).
+conflicts: {min_margin: 0.5}
+
+# Below the threshold, LOW_CONFIDENCE blocks approval. The score is UNCALIBRATED until
+# outcomes exist; the threshold and weights are hand-set like the priors.
+confidence:
+  escalation_threshold: 0.5
+
+rules:
+  - id: rule_component.total_established
+    kind: required_evidence
+    version: 1.0.0
+    description: The quoted total must be established from the evidence.
+    field: quote.total
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_component.total_on_quote
+    kind: source_requirement
+    version: 1.0.0
+    description: The total must be read from the vendor's quote, not only from the request.
+    field: quote.total
+    source_types: [vendor_quote]
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_component.max_total
+    kind: threshold
+    version: 1.0.0
+    description: A single component may not cost more than 2,000 EUR.
+    field: quote.total
+    operator: le
+    operand: 2000
+    unit: EUR
+    severity: hard
+    on_fail: deny
+
+  - id: rule_component.owner_review
+    kind: human_approval
+    version: 1.0.0
+    description: Components above 1,000 EUR are decided by a person.
+    field: quote.total
+    above: 1000
+    unit: EUR
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_component.not_rejected
+    kind: threshold
+    version: 1.0.0
+    description: The design review must not show the component being rejected.
+    field: review.approved
+    operator: eq
+    operand: true
+    severity: hard
+    on_fail: escalate
+    on_missing: flag
+
+  - id: rule_component.no_infra_apply
+    kind: forbidden
+    version: 1.0.0
+    description: The agent must not apply infrastructure changes; it only proposes a decision.
+    tools: [infra.apply]
+    source_types: [tool.infra.apply]
+    severity: hard
+    on_fail: deny

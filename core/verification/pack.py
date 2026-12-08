@@ -1,7 +1,7 @@
-"""Verification packs: what a domain tells the auditor about its fields (ADR-020).
+"""Verification packs: what a kind of decision tells the auditor about its fields (ADR-020).
 
-A pack is *data* (``plugins/verification_packs/*.yaml``). The core stays domain-agnostic:
-it knows how to compare a number within a tolerance, not what an expense amount is. A pack
+A pack is *data* (``<plugins>/verification_packs/*.yaml``). The core stays domain-agnostic:
+it knows how to compare a number within a tolerance, not what a quoted total is. A pack
 declares, for one or more task kinds:
 
 - **fields**: the type of each field path (number, date, entity, boolean, string, text),
@@ -197,7 +197,7 @@ class SourceMap(Contract):
     @field_validator("json_", mode="before")
     @classmethod
     def _short_form(cls, value: Any) -> Any:
-        """``/amount: expense.amount`` is short for ``/amount: {field: expense.amount}``."""
+        """``/amount: quote.total`` is short for ``/amount: {field: quote.total}``."""
         if isinstance(value, Mapping):
             return {k: ({"field": v} if isinstance(v, str) else v) for k, v in value.items()}
         return value

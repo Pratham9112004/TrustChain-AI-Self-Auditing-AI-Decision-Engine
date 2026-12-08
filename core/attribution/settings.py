@@ -1,9 +1,9 @@
 """Attribution settings: what errors cost and how policy variants are tried (ADR-042).
 
-One YAML file per domain (``plugins/attribution/*.yaml``)::
+One YAML file per kind of decision (``<plugins>/attribution/*.yaml``)::
 
-    attribution: loan
-    task_kinds: [loan_underwriting]
+    attribution: service
+    task_kinds: [select_service]
     regret: {wrong_action: 1.0, needless_block: 0.5, needless_escalation: 0.1}
     variants: {steps: [0.025, 0.05, 0.1]}
     admissibility: {min_gain: 1.0, min_changed: 5, z: 1.645}

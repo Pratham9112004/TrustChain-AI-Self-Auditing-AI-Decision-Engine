@@ -286,7 +286,10 @@ def test_missing_info_shape():
         ({"rank": 0}, "greater than or equal to 1"),
         ({"required_by": ["rule_a", "rule_a"]}, "required_by lists an item twice"),
         ({"would_clear": ["pr_1", "pr_1"]}, "would_clear lists an item twice"),
-        ({"suggested_sources": ["paystub", "paystub"]}, "suggested_sources lists"),
+        (
+            {"suggested_sources": ["requirements_doc", "requirements_doc"]},
+            "suggested_sources lists",
+        ),
         ({"unblocks": True}, "would clear nothing"),
         ({"reason": "guessed"}, "reason"),
     ],
@@ -390,7 +393,7 @@ def test_human_approval_rule_only_escalates():
 def test_source_requirement_rule():
     data = {**BASE, "id": "rule_s", "kind": "source_requirement", "field": "a.x"}
     assert isinstance(
-        RULES.validate_python({**data, "source_types": ["paystub"]}), SourceRequirementRule
+        RULES.validate_python({**data, "source_types": ["requirements_doc"]}), SourceRequirementRule
     )
     assert RULES.validate_python({**data, "min_sources": 2}).min_sources == 2
     with pytest.raises(ValidationError, match="otherwise this is a required_evidence rule"):

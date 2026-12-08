@@ -18,43 +18,43 @@ def trace():
 def test_true_reports_are_all_confirmed(trace):
     case = WORLD.case(0)
     truth = {
-        "applicant.monthly_income": case.reports.paystub_income,
-        "applicant.monthly_debt": case.reports.bureau_debt,
-        "bureau.credit_score": case.reports.bureau_score,
+        "project.monthly_budget": case.reports.requirements_budget,
+        "service.monthly_cost": case.reports.registry_cost,
+        "registry.trust_score": case.reports.registry_score,
     }
-    checks = check_sources(trace, truth, packs().for_task("loan_underwriting"))
+    checks = check_sources(trace, truth, packs().for_task("select_service"))
     by_type = {(c.source_type, c.field) for c in checks}
-    assert ("paystub", "applicant.monthly_income") in by_type
-    assert ("api.credit_bureau", "applicant.monthly_debt") in by_type
-    assert ("api.credit_bureau", "bureau.credit_score") in by_type
-    bureau_and_pay = [c for c in checks if c.source_type != "db.loan_applications"]
-    assert all(c.correct for c in bureau_and_pay)
+    assert ("doc.requirements", "project.monthly_budget") in by_type
+    assert ("api.vendor_registry", "service.monthly_cost") in by_type
+    assert ("api.vendor_registry", "registry.trust_score") in by_type
+    registry_and_doc = [c for c in checks if c.source_type != "db.decision_register"]
+    assert all(c.correct for c in registry_and_doc)
     assert checks == tuple(sorted(checks, key=lambda c: (c.source_type, c.source_id, c.field)))
 
 
 def test_a_wrong_statement_is_refuted_within_the_pack_tolerance(trace):
-    income = WORLD.case(0).reports.paystub_income
-    pack = packs().for_task("loan_underwriting")
-    near = check_sources(trace, {"applicant.monthly_income": income + 0.4}, pack)
-    far = check_sources(trace, {"applicant.monthly_income": income + 100}, pack)
+    budget = WORLD.case(0).reports.requirements_budget
+    pack = packs().for_task("select_service")
+    near = check_sources(trace, {"project.monthly_budget": budget + 0.4}, pack)
+    far = check_sources(trace, {"project.monthly_budget": budget + 100}, pack)
     assert [c.correct for c in near] == [True]  # tolerance abs 0.5
     assert [c.correct for c in far] == [False]
-    assert far[0].stated == income and far[0].actual == income + 100
+    assert far[0].stated == budget and far[0].actual == budget + 100
 
 
 def test_derived_unknown_and_null_facts_are_not_checked(trace):
-    assert check_sources(trace, {"applicant.dti": 0.1}) == ()  # derived observation
-    assert check_sources(trace, {"applicant.employment_status": "x"}) == ()  # never observed
-    assert check_sources(trace, {"applicant.monthly_income": None}) == ()
+    assert check_sources(trace, {"service.cost_share": 0.1}) == ()  # derived observation
+    assert check_sources(trace, {"project.status": "x"}) == ()  # never observed
+    assert check_sources(trace, {"project.monthly_budget": None}) == ()
 
 
 def test_free_text_cannot_be_judged_by_code(trace):
-    # loan.purpose is free text in the pack: code does not decide meaning, so no update.
-    pack = packs().for_task("loan_underwriting")
-    assert check_sources(trace, {"loan.purpose": "Boat"}, pack) == ()
+    # service.purpose is free text in the pack: code does not decide meaning, so no update.
+    pack = packs().for_task("select_service")
+    assert check_sources(trace, {"service.purpose": "Boat"}, pack) == ()
 
 
 def test_without_a_pack_the_comparison_is_inferred_from_the_value(trace):
-    score = WORLD.case(0).reports.bureau_score
-    checks = check_sources(trace, {"bureau.credit_score": score})
+    score = WORLD.case(0).reports.registry_score
+    checks = check_sources(trace, {"registry.trust_score": score})
     assert [c.correct for c in checks] == [True]

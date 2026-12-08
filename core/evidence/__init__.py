@@ -1,7 +1,7 @@
 """The evidence layer: adapters' interface, span checks, the SQL store, source reliability.
 
-Domain-agnostic. Format adapters live in ``plugins/adapters``; priors per domain in
-``plugins/source_priors``.
+Domain-agnostic. Format adapters live in ``plugins/adapters``; priors are YAML in a
+plugin directory's ``source_priors/``.
 """
 
 from __future__ import annotations

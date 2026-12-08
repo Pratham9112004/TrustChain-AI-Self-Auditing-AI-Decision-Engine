@@ -218,7 +218,7 @@
           "type": "string"
         },
         "tool": {
-          "description": "Tool name, e.g. 'credit_bureau.pull'.",
+          "description": "Tool name, e.g. 'vendor_registry.lookup'.",
           "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
           "title": "Tool",
           "type": "string"
@@ -302,7 +302,7 @@
       "type": "string"
     },
     "agent_id": {
-      "description": "Which agent proposed this, e.g. 'underwriter-llm'.",
+      "description": "Which agent proposed this, e.g. 'coding-agent'.",
       "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
       "title": "Agent Id",
       "type": "string"

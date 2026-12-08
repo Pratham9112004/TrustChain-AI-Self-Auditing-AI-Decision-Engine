@@ -12,7 +12,7 @@ only if those claims are in an unresolved conflict (``disputed``); a rule that i
 evaluable for another reason (a unit it can't compare) is not a missing-information
 problem, and its result says why. A field with no usable claim that the domain derives
 (e.g. a ratio) is expanded to the inputs that are missing, so the item asked for is
-something a document can supply (the monthly income, not the debt-to-income ratio).
+something a document can supply (the monthly budget, not the cost share derived from it).
 Otherwise the field is ``unverified`` (only agent claims that failed verification) or
 ``absent`` (no claim at all). One item per field; if rules disagree on the reason, the
 first of absent, unverified, disputed, uncorroborated wins.

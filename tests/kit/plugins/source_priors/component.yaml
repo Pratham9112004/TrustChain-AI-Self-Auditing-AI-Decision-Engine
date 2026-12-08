@@ -1,0 +1,25 @@
+# Source reliability priors of the test kit: component adoption.
+#
+# HAND-SET ASSUMPTIONS, not learned values: alpha ~ "times this kind of source was
+# right", beta ~ "times it was wrong", as if we had seen alpha + beta past cases.
+# Source types with no entry fall back to `default` and are reported as such.
+
+default: {alpha: 1, beta: 1}
+
+priors:
+  vendor_quote:
+    alpha: 8
+    beta: 2
+    note: Vendor quotes are usually right but are sometimes out of date or misread.
+  db.component_requests:
+    alpha: 18
+    beta: 2
+    note: Typed in by the requesting team; validated by the request system but self-reported.
+  api.design_reviews:
+    alpha: 19
+    beta: 1
+    note: System of record for design reviews.
+  tool.currency.convert:
+    alpha: 9
+    beta: 1
+    note: Third-party FX rates; occasionally stale.

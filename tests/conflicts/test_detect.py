@@ -1,7 +1,7 @@
 """Conflicting evidence across sources, and its reliability-weighted resolution.
 
-Priors used throughout (tests/policy/builders.py): receipt 0.8 (odds 4), expense DB 0.9
-(odds 9), approvals API 0.95 (odds 19); an undeclared source type has 0.5 (odds 1).
+Priors used throughout (tests/policy/builders.py): receipt 0.8 (odds 4), request DB 0.9
+(odds 9), reviews API 0.95 (odds 19); an undeclared source type has 0.5 (odds 1).
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def test_values_within_tolerance_agree():
 
 
 def test_unresolved_conflict_when_the_reliability_margin_is_not_clear():
-    """Acceptance: receipt (odds 4) vs expense DB (odds 9): shares 4/13 and 9/13, a margin
+    """Acceptance: receipt (odds 4) vs request DB (odds 9): shares 4/13 and 9/13, a margin
     of 5/13 = 0.385 < 0.5, so the auditor does not pick a side and the conflict blocks."""
     (cf,) = detect(receipt_vs_db())
     assert not cf.resolved

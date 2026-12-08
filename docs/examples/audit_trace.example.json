@@ -1,11 +1,11 @@
 {
   "schema_version": "1.0",
-  "trace_id": "trc_app_2026_0042_a1",
-  "proposal_hash": "sha256:7a756bea5b37def433d16398d947565259daad863d02c4d01ccaf25fe8ac3269",
-  "input_fingerprint": "sha256:c54f5f1792986b90159cdb21bac84f8e334d9b6710c359b115cc77c6e64351cc",
+  "trace_id": "trc_dec_2026_0042_a1",
+  "proposal_hash": "sha256:01153c1a0c572d4988f64210eea95243da1c216444420198367083ef76da4c71",
+  "input_fingerprint": "sha256:47d797080b7e2fc15ad365ef85fa53b1805a91b1ab3143ccb297d980446d4a57",
   "component_versions": {
     "auditor": "0.1.0",
-    "policy_pack": "loan_basic@1.0.0",
+    "policy_pack": "service_basic@1.0.0",
     "verifier": "numeric_tolerance@1.0.0",
     "confidence": "evidence_confidence@1.0.0",
     "extractor": "structured@0.4.0",
@@ -20,137 +20,137 @@
     "finished_at": "2026-11-03T10:15:03Z"
   },
   "proposal": {
-    "id": "prop_underwriter_0042",
-    "agent_id": "underwriter-llm",
+    "id": "prop_selector_0042",
+    "agent_id": "selector-llm",
     "agent_version": "2.3.0",
     "task": {
-      "kind": "loan_underwriting",
-      "case_id": "APP-2026-0042",
-      "description": "Decide on a 25,000 USD personal loan application."
+      "kind": "select_service",
+      "case_id": "DEC-2026-0042",
+      "description": "Decide whether to adopt a managed database service under a 25,000 USD contract."
     },
     "proposed_decision": "approve",
     "claims": [
       {
-        "id": "clm_income",
-        "field": "applicant.annual_income",
+        "id": "clm_budget",
+        "field": "project.annual_budget",
         "value": 96000,
         "unit": "USD/year",
-        "evidence_ids": ["ev_paystub_salary"],
+        "evidence_ids": ["ev_requirements_budget"],
         "confidence": 0.95
       },
       {
-        "id": "clm_monthly_debt",
-        "field": "applicant.monthly_debt",
+        "id": "clm_monthly_cost",
+        "field": "service.monthly_cost",
         "value": 1450,
         "unit": "USD/month",
-        "evidence_ids": ["ev_bureau_obligations"],
+        "evidence_ids": ["ev_registry_cost"],
         "confidence": 0.95
       },
       {
-        "id": "clm_employment",
-        "field": "applicant.employment_status",
-        "value": "full_time",
-        "evidence_ids": ["ev_employer_letter"],
+        "id": "clm_support_tier",
+        "field": "service.support_tier",
+        "value": "enterprise",
+        "evidence_ids": ["ev_vendor_sla_letter"],
         "confidence": 0.9
       }
     ],
-    "evidence_refs": ["ev_paystub_salary", "ev_bureau_obligations", "ev_employer_letter"],
+    "evidence_refs": ["ev_requirements_budget", "ev_registry_cost", "ev_vendor_sla_letter"],
     "tool_calls": [
       {
-        "id": "tc_bureau_pull",
-        "tool": "credit_bureau.pull",
+        "id": "tc_registry_pull",
+        "tool": "vendor_registry.pull",
         "tool_version": "3.1",
-        "arguments": {"applicant_ref": "A-0042", "product": "full_report"},
+        "arguments": {"vendor_ref": "V-0042", "product": "full_report"},
         "called_at": "2026-11-03T10:12:40Z",
         "status": "ok",
         "output_hash": "sha256:34e1243d2e47bbe133df666eed4650c1966ad48c4f8dd7f7f97e567c7b40fa88",
-        "result_source_ids": ["src_bureau_2026_11"]
+        "result_source_ids": ["src_registry_2026_11"]
       }
     ],
     "rationale": {
-      "text": "Verified income of 96,000 USD/year [clm_income] from the applicant's paystub [ev_paystub_salary] and monthly obligations of 1,450 USD [clm_monthly_debt] give a debt-to-income ratio of about 18%, well under the 43% limit [rule_loan.max_dti]. Full-time employment is confirmed by the employer letter [ev_employer_letter]. Recommend approval.",
+      "text": "A verified budget of 96,000 USD/year [clm_budget] from the project requirements [ev_requirements_budget] and a monthly cost of 1,450 USD [clm_monthly_cost] give a cost share of about 18%, well under the 43% limit [rule_service.max_cost_share]. Enterprise support is confirmed by the vendor's SLA letter [ev_vendor_sla_letter]. Recommend adopting it.",
       "cited_ids": [
-        "clm_income",
-        "ev_paystub_salary",
-        "clm_monthly_debt",
-        "rule_loan.max_dti",
-        "ev_employer_letter"
+        "clm_budget",
+        "ev_requirements_budget",
+        "clm_monthly_cost",
+        "rule_service.max_cost_share",
+        "ev_vendor_sla_letter"
       ],
       "generator": "llm:example-model",
       "generator_version": "prompt-7"
     },
-    "context": {"channel": "online", "requested_amount": 25000, "agent_run_id": "r-881"},
+    "context": {"channel": "ide", "contract_value": 25000, "agent_run_id": "r-881"},
     "submitted_at": "2026-11-03T10:15:00Z"
   },
-  "unresolved_refs": ["ev_employer_letter"],
+  "unresolved_refs": ["ev_vendor_sla_letter"],
   "sources": [
     {
-      "id": "src_paystub_2026_10",
-      "source_type": "paystub",
-      "case_id": "APP-2026-0042",
-      "issuer": "Acme Corp payroll",
+      "id": "src_requirements_2026_10",
+      "source_type": "requirements_doc",
+      "case_id": "DEC-2026-0042",
+      "issuer": "Acme Corp platform team",
       "received_at": "2026-11-02T09:00:00Z",
       "as_of": "2026-10-31T00:00:00Z",
       "content_hash": "sha256:55db0d2ef6eb5af8be548e083201bb17b26c23266ac368eca5c394f5f0b13976",
-      "uri": "store://APP-2026-0042/paystub-2026-10.pdf"
+      "uri": "store://DEC-2026-0042/requirements-2026-10.md"
     },
     {
-      "id": "src_bank_2026_10",
-      "source_type": "bank_statement",
-      "case_id": "APP-2026-0042",
-      "issuer": "First Example Bank",
+      "id": "src_billing_2026_10",
+      "source_type": "billing_export",
+      "case_id": "DEC-2026-0042",
+      "issuer": "Example Finance",
       "received_at": "2026-11-02T09:00:30Z",
       "as_of": "2026-10-31T00:00:00Z",
       "content_hash": "sha256:eaa32ec6a0d2f441772aed985035df7d0a2e6e444e5d297de6912244b8db96e4",
-      "uri": "store://APP-2026-0042/bank-2026-10.json"
+      "uri": "store://DEC-2026-0042/billing-2026-10.json"
     },
     {
-      "id": "src_bureau_2026_11",
-      "source_type": "credit_report",
-      "case_id": "APP-2026-0042",
-      "issuer": "Example Credit Bureau",
+      "id": "src_registry_2026_11",
+      "source_type": "vendor_registry",
+      "case_id": "DEC-2026-0042",
+      "issuer": "Example Vendor Registry",
       "received_at": "2026-11-03T10:12:41Z",
       "as_of": "2026-11-03T10:12:41Z",
       "content_hash": "sha256:34e1243d2e47bbe133df666eed4650c1966ad48c4f8dd7f7f97e567c7b40fa88",
-      "uri": "store://APP-2026-0042/bureau-2026-11.json"
+      "uri": "store://DEC-2026-0042/registry-2026-11.json"
     }
   ],
   "evidence": [
     {
-      "id": "ev_paystub_salary",
-      "content": "Annual base salary: 96,000.00 USD",
-      "content_hash": "sha256:3e15324e90d7feb520c3290100b8e039df84a8f467b09062a3a331da550d7300",
+      "id": "ev_requirements_budget",
+      "content": "Annual budget: 96,000.00 USD",
+      "content_hash": "sha256:afcbe9c4104ad9661d15b459749153c8b162deb3e41ea7e96cadfb5b1ce9ab68",
       "provenance": {
-        "source_id": "src_paystub_2026_10",
-        "locator": "page=1;field:annual_salary",
+        "source_id": "src_requirements_2026_10",
+        "locator": "page=1;field:annual_budget",
         "extraction_method": "rule_based",
-        "extractor": "paystub-parser",
+        "extractor": "requirements-parser",
         "extractor_version": "1.2.0",
         "extracted_at": "2026-11-02T09:01:00Z"
       }
     },
     {
-      "id": "ev_bank_payroll",
-      "content": "ACME CORP PAYROLL credits, Oct 2026: 4,300.00 USD (2 deposits)",
-      "content_hash": "sha256:257d34727987fa0bd03a5e70afd847d708fc04d56991a7a78e2971e1098ad686",
+      "id": "ev_billing_allocations",
+      "content": "ACME CORP budget allocations, Oct 2026: 4,300.00 USD (2 transfers)",
+      "content_hash": "sha256:32e62728ab34ec9478acfd57387eac972d679ede307048dd3b5388bf642dd20d",
       "provenance": {
-        "source_id": "src_bank_2026_10",
-        "locator": "field:payroll_credits_total",
+        "source_id": "src_billing_2026_10",
+        "locator": "field:budget_allocations_total",
         "extraction_method": "structured_field",
-        "extractor": "bank-feed-adapter",
+        "extractor": "billing-export-adapter",
         "extractor_version": "0.4.0",
         "extracted_at": "2026-11-02T09:01:00Z"
       }
     },
     {
-      "id": "ev_bureau_obligations",
-      "content": "Total monthly obligations: 1,450 USD",
-      "content_hash": "sha256:c33552622d072fe1e42c77ef0cbc88c231aa1dc4426b8410fa0d0fc759d03d30",
+      "id": "ev_registry_cost",
+      "content": "Total monthly cost: 1,450 USD",
+      "content_hash": "sha256:5427b76987171e610e75e3fffccf4781bc6602b33b6f09c6867b899f4cbe7a75",
       "provenance": {
-        "source_id": "src_bureau_2026_11",
-        "locator": "field:total_monthly_obligations",
+        "source_id": "src_registry_2026_11",
+        "locator": "field:total_monthly_cost",
         "extraction_method": "structured_field",
-        "extractor": "bureau-adapter",
+        "extractor": "registry-adapter",
         "extractor_version": "0.4.0",
         "extracted_at": "2026-11-03T10:12:42Z"
       }
@@ -158,88 +158,88 @@
   ],
   "observations": [
     {
-      "id": "obs_salary",
-      "field": "applicant.annual_income",
+      "id": "obs_budget",
+      "field": "project.annual_budget",
       "value": 96000,
       "unit": "USD/year",
-      "evidence_ids": ["ev_paystub_salary"],
+      "evidence_ids": ["ev_requirements_budget"],
       "confidence": 0.97
     },
     {
-      "id": "obs_payroll_credits",
-      "field": "applicant.monthly_net_payroll",
+      "id": "obs_budget_allocations",
+      "field": "project.monthly_allocation",
       "value": 4300,
       "unit": "USD/month",
-      "evidence_ids": ["ev_bank_payroll"],
+      "evidence_ids": ["ev_billing_allocations"],
       "confidence": 0.99
     },
     {
-      "id": "obs_income_from_bank",
-      "field": "applicant.annual_income",
+      "id": "obs_budget_from_billing",
+      "field": "project.annual_budget",
       "value": 67895,
       "unit": "USD/year",
-      "derived_from": ["obs_payroll_credits"],
-      "derivation": "net_to_gross_v1",
+      "derived_from": ["obs_budget_allocations"],
+      "derivation": "allocation_to_budget_v1",
       "confidence": 0.8
     },
     {
-      "id": "obs_monthly_debt",
-      "field": "applicant.monthly_debt",
+      "id": "obs_monthly_cost",
+      "field": "service.monthly_cost",
       "value": 1450,
       "unit": "USD/month",
-      "evidence_ids": ["ev_bureau_obligations"],
+      "evidence_ids": ["ev_registry_cost"],
       "confidence": 0.99
     },
     {
-      "id": "obs_dti",
-      "field": "applicant.dti",
+      "id": "obs_cost_share",
+      "field": "service.cost_share",
       "value": 0.2563,
-      "derived_from": ["obs_income_from_bank", "obs_monthly_debt"],
-      "derivation": "dti_v1",
+      "derived_from": ["obs_budget_from_billing", "obs_monthly_cost"],
+      "derivation": "cost_share_v1",
       "confidence": 0.8
     }
   ],
   "verifications": [
     {
-      "id": "cv_income",
-      "claim_id": "clm_income",
+      "id": "cv_budget",
+      "claim_id": "clm_budget",
       "status": "supported",
       "layer": "deterministic",
-      "observation_ids": ["obs_salary"],
-      "checked_evidence_ids": ["ev_paystub_salary"],
+      "observation_ids": ["obs_budget"],
+      "checked_evidence_ids": ["ev_requirements_budget"],
       "method": "field_map_match",
       "method_version": "1.0.0",
-      "explanation": "The cited paystub states 96,000 USD/year, matching the claim."
+      "explanation": "The cited requirements state 96,000 USD/year, matching the claim."
     },
     {
-      "id": "cv_monthly_debt",
-      "claim_id": "clm_monthly_debt",
+      "id": "cv_monthly_cost",
+      "claim_id": "clm_monthly_cost",
       "status": "supported",
       "layer": "deterministic",
-      "observation_ids": ["obs_monthly_debt"],
-      "checked_evidence_ids": ["ev_bureau_obligations"],
+      "observation_ids": ["obs_monthly_cost"],
+      "checked_evidence_ids": ["ev_registry_cost"],
       "method": "field_map_match",
       "method_version": "1.0.0",
-      "explanation": "The cited bureau report states 1,450 USD/month, matching the claim."
+      "explanation": "The cited registry entry states 1,450 USD/month, matching the claim."
     },
     {
-      "id": "cv_employment",
-      "claim_id": "clm_employment",
+      "id": "cv_support_tier",
+      "claim_id": "clm_support_tier",
       "status": "unsupported",
       "reason": "no_resolvable_citation",
       "layer": "deterministic",
       "method": "no_check",
       "method_version": "1.0.0",
-      "explanation": "The only cited evidence, ev_employer_letter, does not exist in this case's evidence store."
+      "explanation": "The only cited evidence, ev_vendor_sla_letter, does not exist in this case's evidence store."
     }
   ],
   "policy_rules": [
     {
-      "id": "rule_loan.max_dti",
+      "id": "rule_service.max_cost_share",
       "kind": "threshold",
       "version": "1.0.0",
-      "description": "Debt-to-income ratio must not exceed 43%.",
-      "field": "applicant.dti",
+      "description": "The service may not take more than 43% of the budget.",
+      "field": "service.cost_share",
       "operator": "le",
       "operand": 0.43,
       "severity": "hard",
@@ -247,11 +247,11 @@
       "on_missing": "escalate"
     },
     {
-      "id": "rule_loan.min_income",
+      "id": "rule_service.min_budget",
       "kind": "threshold",
       "version": "1.0.0",
-      "description": "Annual income must be at least 30,000 USD.",
-      "field": "applicant.annual_income",
+      "description": "The annual budget must be at least 30,000 USD.",
+      "field": "project.annual_budget",
       "operator": "ge",
       "operand": 30000,
       "severity": "hard",
@@ -259,13 +259,13 @@
       "on_missing": "escalate"
     },
     {
-      "id": "rule_loan.employment_status",
+      "id": "rule_service.support_tier",
       "kind": "threshold",
       "version": "1.0.0",
-      "description": "Applicant must be employed full-time, part-time or self-employed.",
-      "field": "applicant.employment_status",
+      "description": "The vendor must offer enterprise, business or premium support.",
+      "field": "service.support_tier",
       "operator": "in",
-      "operand": ["full_time", "part_time", "self_employed"],
+      "operand": ["enterprise", "business", "premium"],
       "severity": "hard",
       "on_fail": "deny",
       "on_missing": "escalate"
@@ -273,32 +273,32 @@
   ],
   "policy_results": [
     {
-      "id": "pr_max_dti",
-      "rule_id": "rule_loan.max_dti",
+      "id": "pr_max_cost_share",
+      "rule_id": "rule_service.max_cost_share",
       "rule_version": "1.0.0",
       "status": "pass",
-      "claim_ids": ["obs_dti"],
-      "evidence_ids": ["ev_bank_payroll", "ev_bureau_obligations"],
+      "claim_ids": ["obs_cost_share"],
+      "evidence_ids": ["ev_billing_allocations", "ev_registry_cost"],
       "subject_ids": [],
       "observed_value": 0.2563,
       "effect": null,
-      "explanation": "applicant.dti le 0.43 holds for 0.2563."
+      "explanation": "service.cost_share le 0.43 holds for 0.2563."
     },
     {
-      "id": "pr_min_income",
-      "rule_id": "rule_loan.min_income",
+      "id": "pr_min_budget",
+      "rule_id": "rule_service.min_budget",
       "rule_version": "1.0.0",
       "status": "pass",
-      "claim_ids": ["obs_salary", "obs_income_from_bank"],
-      "evidence_ids": ["ev_bank_payroll", "ev_paystub_salary"],
+      "claim_ids": ["obs_budget", "obs_budget_from_billing"],
+      "evidence_ids": ["ev_billing_allocations", "ev_requirements_budget"],
       "subject_ids": [],
       "observed_value": 67895,
       "effect": null,
-      "explanation": "applicant.annual_income ge 30000 holds for 96000, 67895 across 2 conflicting readings."
+      "explanation": "project.annual_budget ge 30000 holds for 96000, 67895 across 2 conflicting readings."
     },
     {
-      "id": "pr_employment_status",
-      "rule_id": "rule_loan.employment_status",
+      "id": "pr_support_tier",
+      "rule_id": "rule_service.support_tier",
       "rule_version": "1.0.0",
       "status": "not_evaluable",
       "claim_ids": [],
@@ -306,31 +306,31 @@
       "subject_ids": [],
       "observed_value": null,
       "effect": "escalate",
-      "explanation": "applicant.employment_status has no usable value."
+      "explanation": "service.support_tier has no usable value."
     }
   ],
   "conflicts": [
     {
-      "id": "cf_income",
+      "id": "cf_budget",
       "kind": "value_mismatch",
-      "fields": ["applicant.annual_income"],
-      "claim_ids": ["obs_income_from_bank", "obs_salary", "clm_income"],
+      "fields": ["project.annual_budget"],
+      "claim_ids": ["obs_budget_from_billing", "obs_budget", "clm_budget"],
       "severity": 0.7,
-      "description": "Paystub salary (96,000) is 41% above the income implied by payroll deposits (about 67,895).",
+      "description": "The required budget (96,000) is 41% above the budget implied by finance allocations (about 67,895).",
       "sides": [
         {
-          "claim_ids": ["obs_income_from_bank"],
+          "claim_ids": ["obs_budget_from_billing"],
           "value": 67895,
           "unit": "USD",
-          "source_ids": ["src_bank_2026_10"],
+          "source_ids": ["src_billing_2026_10"],
           "weight": 2.1972245773362196,
           "share": 0.6923076923076923
         },
         {
-          "claim_ids": ["obs_salary", "clm_income"],
+          "claim_ids": ["obs_budget", "clm_budget"],
           "value": 96000,
           "unit": "USD",
-          "source_ids": ["src_paystub_2026_10"],
+          "source_ids": ["src_requirements_2026_10"],
           "weight": 1.3862943611198906,
           "share": 0.30769230769230765
         }
@@ -341,54 +341,54 @@
   ],
   "missing_info": [
     {
-      "id": "mi_employment_status",
-      "field": "applicant.employment_status",
+      "id": "mi_support_tier",
+      "field": "service.support_tier",
       "reason": "unverified",
-      "required_by": ["rule_loan.employment_status"],
+      "required_by": ["rule_service.support_tier"],
       "impact": "blocking",
-      "description": "Employment status is only asserted by the agent, citing evidence that does not exist.",
+      "description": "The support tier is only asserted by the agent, citing evidence that does not exist.",
       "rank": 1,
-      "would_clear": ["mi_employment_status", "pr_employment_status"],
+      "would_clear": ["mi_support_tier", "pr_support_tier"],
       "unblocks": false,
       "suggested_sources": []
     }
   ],
   "prediction": {
-    "id": "pred_default_12m",
-    "target": "loan.default_12m",
+    "id": "pred_rollback_90d",
+    "target": "service.rollback_90d",
     "probability": 0.11,
     "model_name": "risk_baseline",
     "model_version": "0.0.0-example",
-    "input_claim_ids": ["obs_dti", "obs_income_from_bank"]
+    "input_claim_ids": ["obs_cost_share", "obs_budget_from_billing"]
   },
   "steps": [
     {
       "id": "step_01_resolve",
       "order": 1,
       "kind": "resolve_references",
-      "summary": "Loaded case APP-2026-0042 from the evidence store and resolved the proposal's references; ev_employer_letter was not found.",
-      "inputs": ["prop_underwriter_0042"],
+      "summary": "Loaded case DEC-2026-0042 from the evidence store and resolved the proposal's references; ev_vendor_sla_letter was not found.",
+      "inputs": ["prop_selector_0042"],
       "outputs": [
-        "src_paystub_2026_10",
-        "src_bank_2026_10",
-        "src_bureau_2026_11",
-        "ev_paystub_salary",
-        "ev_bank_payroll",
-        "ev_bureau_obligations"
+        "src_requirements_2026_10",
+        "src_billing_2026_10",
+        "src_registry_2026_11",
+        "ev_requirements_budget",
+        "ev_billing_allocations",
+        "ev_registry_cost"
       ]
     },
     {
       "id": "step_02_observe",
       "order": 2,
       "kind": "observe",
-      "summary": "Read income, payroll deposits and debt from the evidence; derived bank-implied income and a worst-case DTI.",
-      "inputs": ["ev_paystub_salary", "ev_bank_payroll", "ev_bureau_obligations"],
+      "summary": "Read the budget, finance allocations and cost from the evidence; derived the allocation-implied budget and a worst-case cost share.",
+      "inputs": ["ev_requirements_budget", "ev_billing_allocations", "ev_registry_cost"],
       "outputs": [
-        "obs_salary",
-        "obs_payroll_credits",
-        "obs_income_from_bank",
-        "obs_monthly_debt",
-        "obs_dti"
+        "obs_budget",
+        "obs_budget_allocations",
+        "obs_budget_from_billing",
+        "obs_monthly_cost",
+        "obs_cost_share"
       ]
     },
     {
@@ -396,48 +396,48 @@
       "order": 3,
       "kind": "verify_claims",
       "summary": "Checked each agent claim against the evidence it cites.",
-      "inputs": ["clm_income", "clm_monthly_debt", "clm_employment", "obs_salary", "obs_monthly_debt"],
-      "outputs": ["cv_income", "cv_monthly_debt", "cv_employment"]
+      "inputs": ["clm_budget", "clm_monthly_cost", "clm_support_tier", "obs_budget", "obs_monthly_cost"],
+      "outputs": ["cv_budget", "cv_monthly_cost", "cv_support_tier"]
     },
     {
       "id": "step_04_conflicts",
       "order": 4,
       "kind": "detect_conflicts",
-      "summary": "Compared income claims across sources.",
-      "inputs": ["clm_income", "obs_salary", "obs_income_from_bank"],
-      "outputs": ["cf_income"]
+      "summary": "Compared budget claims across sources.",
+      "inputs": ["clm_budget", "obs_budget", "obs_budget_from_billing"],
+      "outputs": ["cf_budget"]
     },
     {
       "id": "step_05_policy",
       "order": 5,
       "kind": "evaluate_policy",
-      "summary": "Evaluated loan_basic@1.0.0 on observations, using the lower income while it is disputed.",
+      "summary": "Evaluated service_basic@1.0.0 on observations, using the lower budget while it is disputed.",
       "inputs": [
-        "rule_loan.max_dti",
-        "rule_loan.min_income",
-        "rule_loan.employment_status",
-        "obs_dti",
-        "obs_salary",
-        "obs_income_from_bank",
-        "cv_employment"
+        "rule_service.max_cost_share",
+        "rule_service.min_budget",
+        "rule_service.support_tier",
+        "obs_cost_share",
+        "obs_budget",
+        "obs_budget_from_billing",
+        "cv_support_tier"
       ],
-      "outputs": ["pr_max_dti", "pr_min_income", "pr_employment_status"]
+      "outputs": ["pr_max_cost_share", "pr_min_budget", "pr_support_tier"]
     },
     {
       "id": "step_06_completeness",
       "order": 6,
       "kind": "check_completeness",
-      "summary": "Employment status has no usable claim.",
-      "inputs": ["pr_employment_status", "cv_employment"],
-      "outputs": ["mi_employment_status"]
+      "summary": "The support tier has no usable claim.",
+      "inputs": ["pr_support_tier", "cv_support_tier"],
+      "outputs": ["mi_support_tier"]
     },
     {
       "id": "step_07_predict",
       "order": 7,
       "kind": "predict",
-      "summary": "Estimated 12-month default probability from observations.",
-      "inputs": ["obs_dti", "obs_income_from_bank"],
-      "outputs": ["pred_default_12m"]
+      "summary": "Estimated the 90-day rollback probability from observations.",
+      "inputs": ["obs_cost_share", "obs_budget_from_billing"],
+      "outputs": ["pred_rollback_90d"]
     },
     {
       "id": "step_08_confidence",
@@ -445,12 +445,12 @@
       "kind": "assess_confidence",
       "summary": "Scored citation support, source agreement and completeness.",
       "inputs": [
-        "cv_income",
-        "cv_monthly_debt",
-        "cv_employment",
-        "cf_income",
-        "mi_employment_status",
-        "pred_default_12m"
+        "cv_budget",
+        "cv_monthly_cost",
+        "cv_support_tier",
+        "cf_budget",
+        "mi_support_tier",
+        "pred_rollback_90d"
       ],
       "outputs": []
     },
@@ -459,24 +459,24 @@
       "order": 9,
       "kind": "decide",
       "summary": "Blockers present, so the proposal to approve is escalated.",
-      "inputs": ["step_08_confidence", "pr_employment_status", "cf_income", "mi_employment_status"],
-      "outputs": ["vd_app_2026_0042"]
+      "inputs": ["step_08_confidence", "pr_support_tier", "cf_budget", "mi_support_tier"],
+      "outputs": ["vd_dec_2026_0042"]
     }
   ],
   "verdict": {
-    "id": "vd_app_2026_0042",
-    "proposal_id": "prop_underwriter_0042",
+    "id": "vd_dec_2026_0042",
+    "proposal_id": "prop_selector_0042",
     "proposed_decision": "approve",
     "code": "escalate_to_human",
     "blockers": [
-      {"code": "policy_not_evaluable", "subject": "pr_employment_status"},
-      {"code": "unresolved_conflict", "subject": "cf_income"},
-      {"code": "blocking_missing_info", "subject": "mi_employment_status"},
-      {"code": "unresolved_reference", "subject": "ev_employer_letter"},
+      {"code": "policy_not_evaluable", "subject": "pr_support_tier"},
+      {"code": "unresolved_conflict", "subject": "cf_budget"},
+      {"code": "blocking_missing_info", "subject": "mi_support_tier"},
+      {"code": "unresolved_reference", "subject": "ev_vendor_sla_letter"},
       {"code": "low_confidence", "subject": null}
     ],
     "warnings": [
-      {"code": "claim_unsupported", "subject": "cv_employment"}
+      {"code": "claim_unsupported", "subject": "cv_support_tier"}
     ],
     "confidence": {
       "overall": 0.321502,
@@ -487,28 +487,28 @@
           "value": 0.666667,
           "weight": 1.0,
           "explanation": "2 of 3 agent claim(s) supported by deterministic checks, 0 by the LLM layer only (credit 0.5 each), 0 contradicted, 1 unsupported.",
-          "refs": ["cv_employment"]
+          "refs": ["cv_support_tier"]
         },
         {
           "name": "source_reliability",
           "value": 0.85,
           "weight": 0.5,
-          "explanation": "2 supported agent claim(s) rest on 2 source(s) (credit_report 0.90, paystub 0.80); a claim with several independent bases is wrong only if all are. Reliabilities are hand-set prior means, not learned values.",
-          "refs": ["src_bureau_2026_11", "src_paystub_2026_10"]
+          "explanation": "2 supported agent claim(s) rest on 2 source(s) (requirements_doc 0.80, vendor_registry 0.90); a claim with several independent bases is wrong only if all are. Reliabilities are hand-set prior means, not learned values.",
+          "refs": ["src_registry_2026_11", "src_requirements_2026_10"]
         },
         {
           "name": "conflict",
           "value": 0.784615,
           "weight": 1.0,
-          "explanation": "1 conflict(s): applicant.annual_income (unresolved, doubt 0.31, severity 0.7).",
-          "refs": ["cf_income"]
+          "explanation": "1 conflict(s): project.annual_budget (unresolved, doubt 0.31, severity 0.7).",
+          "refs": ["cf_budget"]
         },
         {
           "name": "completeness",
           "value": 0.666667,
           "weight": 1.0,
           "explanation": "1 of 3 needed field(s) not established (1 blocking, 0 degrading).",
-          "refs": ["mi_employment_status"]
+          "refs": ["mi_support_tier"]
         },
         {
           "name": "policy_flags",
@@ -519,20 +519,20 @@
         }
       ],
       "escalation_threshold": 0.7,
-      "source_reliability": {"bank_statement": 0.95, "credit_report": 0.9, "paystub": 0.8},
+      "source_reliability": {"billing_export": 0.95, "requirements_doc": 0.8, "vendor_registry": 0.9},
       "agent_reliability": 0.85,
       "calibration": "uncalibrated"
     },
     "rationale": {
-      "text": "Verdict ESCALATE_TO_HUMAN. Paystub income [obs_salary] is 41% higher than the income implied by payroll deposits [obs_income_from_bank], and this conflict [cf_income] is unresolved. Employment status could not be established [mi_employment_status]: the agent's only citation for it does not exist [cv_employment]. Confidence 0.32 (uncalibrated) is below the 0.70 threshold.",
-      "cited_ids": ["obs_salary", "obs_income_from_bank", "cf_income", "mi_employment_status", "cv_employment"],
+      "text": "Verdict ESCALATE_TO_HUMAN. The required budget [obs_budget] is 41% higher than the budget implied by finance allocations [obs_budget_from_billing], and this conflict [cf_budget] is unresolved. The support tier could not be established [mi_support_tier]: the agent's only citation for it does not exist [cv_support_tier]. Confidence 0.32 (uncalibrated) is below the 0.70 threshold.",
+      "cited_ids": ["obs_budget", "obs_budget_from_billing", "cf_budget", "mi_support_tier", "cv_support_tier"],
       "generator": "template",
       "generator_version": "1.0.0"
     }
   },
   "summary": {
-    "text": "The agent proposed to approve case APP-2026-0042 [prop_underwriter_0042], and the verdict is ESCALATE_TO_HUMAN [vd_app_2026_0042]. Some policy rules could not be evaluated [pr_employment_status]. Sources disagree and the disagreement could not be settled [cf_income]. Information the policy requires is missing [mi_employment_status]. The agent cited 1 record(s) that do not exist in this case (ev_employer_letter) [prop_underwriter_0042]. Some agent claims could not be established from their citations [cv_employment]. Confidence is 0.32 (uncalibrated score), below the threshold of 0.70 [vd_app_2026_0042].",
-    "cited_ids": ["prop_underwriter_0042", "vd_app_2026_0042", "pr_employment_status", "cf_income", "mi_employment_status", "cv_employment"],
+    "text": "The agent proposed to approve case DEC-2026-0042 [prop_selector_0042], and the verdict is ESCALATE_TO_HUMAN [vd_dec_2026_0042]. Some policy rules could not be evaluated [pr_support_tier]. Sources disagree and the disagreement could not be settled [cf_budget]. Information the policy requires is missing [mi_support_tier]. The agent cited 1 record(s) that do not exist in this case (ev_vendor_sla_letter) [prop_selector_0042]. Some agent claims could not be established from their citations [cv_support_tier]. Confidence is 0.32 (uncalibrated score), below the threshold of 0.70 [vd_dec_2026_0042].",
+    "cited_ids": ["prop_selector_0042", "vd_dec_2026_0042", "pr_support_tier", "cf_budget", "mi_support_tier", "cv_support_tier"],
     "generator": "template",
     "generator_version": "1.0.0",
     "fallback_reason": null

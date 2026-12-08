@@ -7,7 +7,6 @@ from sqlalchemy import delete, text, update
 from sqlalchemy.exc import DatabaseError
 
 from core.contracts import Decision, LedgerKind, OutcomeReport
-from core.contracts.calibration import CalibrationSettings
 from core.evidence.reliability import SourceRegistry
 from core.feedback import (
     DuplicateOutcomeError,
@@ -19,16 +18,17 @@ from core.feedback import (
 from core.ledger import EntryKind, read_entries, verify_log
 from core.storage import Database
 from core.storage import schema as t
-from demos.phase7_learning import case_file
 from plugins.outcomes import default_outcome_adapters
-from tests.feedback.builders import WORLD, T, base_registry, loan_report, make_env, packs
-
-#: Tiny guards so a dozen outcomes go none -> Platt -> isotonic.
-SETTINGS = LearningSettings(
-    discount=0.9,
-    refit_every=3,
-    calibration=CalibrationSettings(window=12, min_samples=4, min_per_class=1, isotonic_min=9),
+from tests.feedback.builders import (
+    SETTINGS,
+    WORLD,
+    T,
+    base_registry,
+    make_env,
+    packs,
+    report,
 )
+from tests.kit.learning import case_file
 
 
 @pytest.fixture
@@ -47,7 +47,7 @@ def learn(env, n: int, start: int = 0):
     for i in range(start, start + n):
         case = WORLD.case(i)
         result = env.audit(case)
-        out.append((result, env.loop.record(loan_report(result.trace_id, case))))
+        out.append((result, env.loop.record(report(result.trace_id, case))))
     return out
 
 
@@ -70,7 +70,7 @@ def test_an_outcome_is_linked_to_its_audit_and_recorded(env):
 def test_every_checked_source_type_gets_one_ledger_entry(env):
     [(_, fb)] = learn(env, 1)
     types = sorted({c.source_type for c in fb.record.source_checks})
-    assert types == ["api.credit_bureau", "db.loan_applications", "paystub"]
+    assert types == ["api.vendor_registry", "db.decision_register", "doc.requirements"]
     assert [e.subject for e in fb.ledger] == types
     for e in fb.ledger:
         assert e.kind is LedgerKind.SOURCE_RELIABILITY and e.triggered_by == (fb.outcome.id,)
@@ -142,7 +142,7 @@ def test_an_unjudged_outcome_updates_sources_but_not_calibration(env):
     )
     result = env.pipeline.audit(proposal)
     env.repo.save(result.trace)
-    fb = env.loop.record(loan_report(result.trace_id, case))
+    fb = env.loop.record(report(result.trace_id, case))
     assert fb.record.proposal_correct is None  # an escalation is not judged
     assert {e.kind for e in fb.ledger} == {LedgerKind.SOURCE_RELIABILITY}
     assert env.loop.ledger(kind=LedgerKind.CALIBRATION) == ()
@@ -156,12 +156,12 @@ def test_refusals(env):
     [(result, _)] = learn(env, 1)
     case = WORLD.case(0)
     with pytest.raises(DuplicateOutcomeError):
-        env.loop.record(loan_report(result.trace_id, case))
+        env.loop.record(report(result.trace_id, case))
     with pytest.raises(KeyError):
-        env.loop.record(loan_report("trc_unknown", case))
+        env.loop.record(report("trc_unknown", case))
     other = env.audit(WORLD.case(1))
     with pytest.raises(OutcomeAdapterError):
-        env.loop.record(loan_report(other.trace_id, case, defaulted="yes"))
+        env.loop.record(report(other.trace_id, case, correct_decision="maybe"))
     with pytest.raises(OutcomeAdapterError):
         env.loop.record(
             OutcomeReport(trace_id=other.trace_id, adapter="nope", payload={}, observed_at=T,
@@ -173,10 +173,10 @@ def test_refusals(env):
 def test_a_crash_between_outcome_and_learning_can_be_retried(env):
     case = WORLD.case(0)
     result = env.audit(case)
-    report = loan_report(result.trace_id, case)
-    adapter = default_outcome_adapters().get("loan_repayment")
-    env.repo.add_outcome(adapter.outcome(report, result.trace))  # stored, not learned from
-    fb = env.loop.record(report)  # the same outcome again: learned now
+    outcome_report = report(result.trace_id, case)
+    adapter = default_outcome_adapters().get("revealed_decision")
+    env.repo.add_outcome(adapter.outcome(outcome_report, result.trace))  # stored, not learned
+    fb = env.loop.record(outcome_report)  # the same outcome again: learned now
     assert fb.record.outcome_id == fb.outcome.id
     assert verify_log(env.db).ok
 
@@ -222,7 +222,7 @@ def test_another_writer_invalidates_the_cached_state(env, db):
                          settings=SETTINGS, clock=lambda: T)  # fmt: skip
     case = WORLD.case(5)
     result = env.audit(case)
-    other.record(loan_report(result.trace_id, case))
+    other.record(report(result.trace_id, case))
     assert env.loop.states() != before
 
 

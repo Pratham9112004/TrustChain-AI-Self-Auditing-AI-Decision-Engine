@@ -70,7 +70,7 @@ def test_wrong_decisions_need_causes(attribution):
     [
         ("outcome", {"trace_id": "trc_other"}, "outcome.trace_id"),
         ("outcome", {"case_id": "APP-OTHER"}, "outcome.case_id"),
-        ("outcome", {"target": "loan.prepaid"}, "outcome.target"),
+        ("outcome", {"target": "service.retired"}, "outcome.target"),
         ("attribution", {"trace_id": "trc_other"}, "attribution.trace_id"),
         ("attribution", {"outcome_id": "out_other"}, "attribution.outcome_id"),
         ("attribution", {"proposal_correctness": "false_deny"}, "proposal correctness"),

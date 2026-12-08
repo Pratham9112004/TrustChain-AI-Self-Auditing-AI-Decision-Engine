@@ -732,7 +732,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "``POST /outcome`` response: the stored outcome, its reading and what was learned.",
+  "description": "The result of recording an outcome: the stored outcome, its reading and what was\nlearned.",
   "properties": {
     "outcome": {
       "$ref": "#/$defs/Outcome"

@@ -33,13 +33,16 @@ from core.verification.llm import (
 )
 from core.verification.pack import FieldSpec, FieldType
 from tests.engine.builders import evidence
-from tests.verification.builders import audit, case, clm, receipt
+from tests.verification.builders import audit, case, clm, quote
 
 TEXT = FieldSpec(type=FieldType.TEXT, description="Business purpose")
-EV = evidence("ev_purpose", content="Purpose: Quarterly team offsite, Hamburg")
+EV = evidence("ev_purpose", content="Purpose: Managed message queue for the order service")
 OTHER = evidence("ev_other", content="Guest: J. Doe")
 CLAIM = Claim(
-    id="clm_purpose", field="x.purpose", value="Team offsite in Hamburg", evidence_ids=(EV.id,)
+    id="clm_purpose",
+    field="x.purpose",
+    value="Message queue for order events",
+    evidence_ids=(EV.id,),
 )
 
 
@@ -176,12 +179,12 @@ def test_mock_llm_answers_by_claim_and_abstains_otherwise():
 
 
 def test_a_verbatim_quote_is_located_by_the_validator():
-    (q,) = validate_citations([{"evidence_id": EV.id, "quote": "team offsite"}], {EV.id: EV})
-    assert EV.content[q.start : q.end] == q.quote == "team offsite"
+    (q,) = validate_citations([{"evidence_id": EV.id, "quote": "message queue"}], {EV.id: EV})
+    assert EV.content[q.start : q.end] == q.quote == "message queue"
 
 
 def test_duplicate_citations_collapse():
-    item = {"evidence_id": EV.id, "quote": "Hamburg"}
+    item = {"evidence_id": EV.id, "quote": "order service"}
     assert len(validate_citations([item, item], {EV.id: EV})) == 1
 
 
@@ -189,16 +192,19 @@ def test_duplicate_citations_collapse():
     "raw, message",
     [
         # 1. an evidence ID that does not exist at all
-        ([{"evidence_id": "ev_made_up", "quote": "Hamburg"}], "which it was not given"),
+        ([{"evidence_id": "ev_made_up", "quote": "order service"}], "which it was not given"),
         # 2. evidence that exists in the case, but was not one of the claim's excerpts
         ([{"evidence_id": OTHER.id, "quote": "J. Doe"}], "which it was not given"),
         # 3. a quote that is not verbatim in the excerpt
-        ([{"evidence_id": EV.id, "quote": "Team offsite in Hamburg"}], "does not occur verbatim"),
-        ([{"evidence_id": EV.id, "quote": "quarterly team offsite"}], "does not occur verbatim"),
+        (
+            [{"evidence_id": EV.id, "quote": "Message queue for order events"}],
+            "does not occur verbatim",
+        ),
+        ([{"evidence_id": EV.id, "quote": "managed message queue"}], "does not occur verbatim"),
         ([{"evidence_id": EV.id, "quote": ""}], "non-empty quote"),
         ([{"evidence_id": EV.id}], "non-empty quote"),
-        (["Hamburg"], "is not an object"),
-        ("Hamburg", "must be a list"),
+        (["order service"], "is not an object"),
+        ("order service", "must be a list"),
         ({"evidence_id": EV.id}, "must be a list"),
     ],
 )
@@ -235,18 +241,18 @@ def test_a_decisive_answer_with_valid_citations_is_kept(status):
     r, _ = judge(
         {
             "status": status,
-            "citations": [{"evidence_id": EV.id, "quote": "Hamburg"}],
+            "citations": [{"evidence_id": EV.id, "quote": "order service"}],
             "rationale": "because",
         }
     )
     assert r.status is VerificationStatus(status) and r.reason is None
-    assert [q.quote for q in r.citations] == ["Hamburg"]
+    assert [q.quote for q in r.citations] == ["order service"]
     assert "judged the claim" in r.explanation and "because" in r.explanation
 
 
 def test_a_fenced_json_answer_is_accepted():
     body = json.dumps(
-        {"status": "supported", "citations": [{"evidence_id": EV.id, "quote": "Hamburg"}]}
+        {"status": "supported", "citations": [{"evidence_id": EV.id, "quote": "order service"}]}
     )
     r, _ = judge(f"```json\n{body}\n```")
     assert r.status is VerificationStatus.SUPPORTED
@@ -264,7 +270,7 @@ def test_abstention_is_unsupported():
         "Yes, the claim is supported.",
         "[1, 2]",
         {"status": "probably"},
-        {"status": "supported", "citations": "Hamburg"},
+        {"status": "supported", "citations": "order service"},
     ],
 )
 def test_a_malformed_answer_is_discarded(answer):
@@ -280,7 +286,10 @@ def test_a_malformed_answer_is_discarded(answer):
     "citations",
     [
         [],  # 4. a decisive answer with no citation at all
-        [{"evidence_id": EV.id, "quote": "Hamburg"}, {"evidence_id": EV.id, "quote": "Berlin"}],
+        [
+            {"evidence_id": EV.id, "quote": "order service"},
+            {"evidence_id": EV.id, "quote": "Berlin"},
+        ],
         [{"evidence_id": OTHER.id, "quote": "J. Doe"}],
     ],
 )
@@ -319,16 +328,16 @@ def test_an_audit_with_llm_answers_replays_identically_from_the_cache(db):
     c = case(
         clm(
             "clm_purpose",
-            "expense.purpose",
-            "Team offsite in Hamburg",
-            receipt(contains="Purpose:"),
+            "component.purpose",
+            "Message queue for order events",
+            quote(contains="Purpose:"),
         )
     )
     ev = c.proposal.claims[0].evidence_ids[0]
     answer = {
         "status": "supported",
         "rationale": "same trip",
-        "citations": [{"evidence_id": ev, "quote": "Quarterly team offsite, Hamburg"}],
+        "citations": [{"evidence_id": ev, "quote": "Managed message queue for the order service"}],
     }
     live = CachedLLM(MockLLM({"clm_purpose": answer}), SqlLLMCache(db))
     first = audit(c, free_text=LLMEntailmentVerifier(live)).trace

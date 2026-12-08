@@ -1,0 +1,130 @@
+{
+  "case_id": "SVC-L01",
+  "domain": "service",
+  "task_kind": "select_service",
+  "description": "Clean case, including a correctly derived cost share.",
+  "records": [
+    {
+      "key": "requirements",
+      "adapter": "text",
+      "source_type": "doc.requirements",
+      "issuer": "Fabrikam Cloud",
+      "text": "REQUIREMENTS\nOwner: Jane Roe\nVendor: Fabrikam Cloud\nProject start: 2022-02-14\nReview period: 2026-10-01 to 2026-10-31\nMonthly budget: 6,250.00 USD\nTotal budget: see register\n"
+    },
+    {
+      "key": "app",
+      "adapter": "db_row",
+      "table": "decision_register",
+      "pk_columns": [
+        "decision_id"
+      ],
+      "row": {
+        "decision_id": "SVC-L01",
+        "owner": "Jane Roe",
+        "vendor": "Fabrikam Cloud",
+        "annual_budget": 75000,
+        "currency": "USD",
+        "contract_value": 20000,
+        "purpose": "Customer portal"
+      }
+    },
+    {
+      "key": "registry",
+      "adapter": "api_response",
+      "source_type": "api.vendor_registry",
+      "method": "GET",
+      "url": "https://registry.example.com/v2/vendors/SVC-L01",
+      "status": 200,
+      "body": {
+        "subject": "SVC-L01",
+        "score": 712,
+        "monthly_cost": 1450,
+        "has_incident": false,
+        "end_of_life": false,
+        "open_cves": 0
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_name",
+      "field": "project.owner",
+      "value": "Jane Roe",
+      "cites": [
+        {
+          "record": "requirements",
+          "contains": "Owner:"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_vendor",
+      "field": "service.vendor",
+      "value": "Fabrikam Cloud",
+      "cites": [
+        {
+          "record": "requirements",
+          "contains": "Vendor:"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_budget",
+      "field": "project.monthly_budget",
+      "value": 6250.0,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "requirements",
+          "contains": "Monthly budget"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_cost",
+      "field": "service.monthly_cost",
+      "value": 1450.0,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "registry",
+          "pointer": "/body/monthly_cost"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_share",
+      "field": "service.cost_share",
+      "value": 0.232,
+      "derived_from": [
+        "clm_cost",
+        "clm_budget"
+      ],
+      "derivation": "cost_share_v1",
+      "gold": "supported",
+      "category": "derived_correct"
+    },
+    {
+      "id": "clm_trust",
+      "field": "registry.trust_score",
+      "value": 712,
+      "cites": [
+        {
+          "record": "registry",
+          "pointer": "/body/score"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    }
+  ],
+  "gold_omissions": []
+}

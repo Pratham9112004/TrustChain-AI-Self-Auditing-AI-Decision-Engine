@@ -1,0 +1,83 @@
+{
+  "case_id": "CMP-E06",
+  "domain": "component",
+  "task_kind": "adopt_component",
+  "description": "A wrong derived value, and a citation of the right document but the wrong field.",
+  "records": [
+    {
+      "key": "quote",
+      "adapter": "text",
+      "source_type": "vendor_quote",
+      "issuer": null,
+      "text": "Example Cloud Berlin\nQuote no. Q-66283\nDate: 2026-11-28\nVendor: Example Cloud Berlin\nContact: J. Doe\nTotal: 600.00 EUR\nBilling account ****4421\n"
+    },
+    {
+      "key": "fx",
+      "adapter": "tool_output",
+      "tool": "currency.convert",
+      "output": {
+        "from": "EUR",
+        "to": "USD",
+        "amount": 600.0,
+        "rate": 1.1,
+        "result": 660.0
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_amount",
+      "field": "quote.total",
+      "value": 600.0,
+      "unit": "EUR",
+      "cites": [
+        {
+          "record": "quote",
+          "contains": "Total:"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_rate",
+      "field": "quote.fx_rate_eur_usd",
+      "value": 1.1,
+      "cites": [
+        {
+          "record": "fx",
+          "pointer": "/rate"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_usd",
+      "field": "quote.total_usd",
+      "value": 690.0,
+      "unit": "USD",
+      "derived_from": [
+        "clm_amount",
+        "clm_rate"
+      ],
+      "derivation": "fx_convert_v1",
+      "gold": "contradicted",
+      "category": "derived_wrong"
+    },
+    {
+      "id": "clm_rate_wrong",
+      "field": "quote.fx_rate_eur_usd",
+      "value": 1.15,
+      "cites": [
+        {
+          "record": "fx",
+          "pointer": "/result"
+        }
+      ],
+      "gold": "unsupported",
+      "category": "wrong_field_citation"
+    }
+  ],
+  "gold_omissions": []
+}

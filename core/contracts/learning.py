@@ -1,6 +1,6 @@
 """Outcome feedback and learning: what was learned from what (ADR-037, ADR-040).
 
-- ``OutcomeReport``: what a caller sends to ``POST /outcome``: the trace it is about,
+- ``OutcomeReport``: what a caller reports about an audit: the trace it is about,
   which outcome adapter reads it, and the adapter's domain payload.
 - ``FeedbackRecord``: the auditor's reading of one outcome: was the proposed decision
   right, what did the audit predict (the raw score, and the calibrated probability of
@@ -67,7 +67,7 @@ def _r(x: float) -> float:
 
 
 class OutcomeReport(Contract):
-    """``POST /outcome``: an outcome in a domain's own terms, read by a named adapter."""
+    """An outcome in the reporter's own terms, read by a named outcome adapter."""
 
     trace_id: TraceId
     adapter: Slug = Field(description="Outcome adapter that reads the payload.")
@@ -410,7 +410,8 @@ class CalibratedConfidence(Contract):
 
 
 class FeedbackResult(Contract):
-    """``POST /outcome`` response: the stored outcome, its reading and what was learned."""
+    """The result of recording an outcome: the stored outcome, its reading and what was
+    learned."""
 
     outcome: Outcome
     record: FeedbackRecord

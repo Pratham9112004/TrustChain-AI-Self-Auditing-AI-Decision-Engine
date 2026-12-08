@@ -11,9 +11,9 @@ from core.contracts import BetaPrior, SourceTypePrior
 from core.evidence import DEFAULT_PRIOR, RegistryError, SourceRegistry
 from core.storage import Database
 from core.storage import schema as t
+from tests.kit import PLUGINS
 
-ROOT = Path(__file__).resolve().parents[2]
-EXPENSE = ROOT / "plugins" / "source_priors" / "expense.yaml"
+COMPONENT = PLUGINS / "source_priors" / "component.yaml"
 
 
 def registry(**priors: tuple[float, float]) -> SourceRegistry:
@@ -39,15 +39,15 @@ def test_declared_and_default_priors():
     assert fallback.is_default
 
 
-def test_shipped_expense_priors_load():
-    reg = SourceRegistry.from_yaml(EXPENSE)
+def test_kit_component_priors_load():
+    reg = SourceRegistry.from_yaml(COMPONENT)
     assert {p.source_type for p in reg.priors} == {
-        "receipt",
-        "db.expense_claims",
-        "api.approvals",
+        "vendor_quote",
+        "db.component_requests",
+        "api.design_reviews",
         "tool.currency.convert",
     }
-    assert reg.prior("receipt").prior.mean == pytest.approx(0.8)
+    assert reg.prior("vendor_quote").prior.mean == pytest.approx(0.8)
     assert all(p.note for p in reg.priors)
 
 

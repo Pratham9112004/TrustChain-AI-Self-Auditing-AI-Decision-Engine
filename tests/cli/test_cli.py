@@ -12,41 +12,38 @@ from sqlalchemy import update
 
 from cli.catalog import parse_llm_tag, pipeline_for
 from cli.main import main
-from core.engine import default_pipeline
+from core.engine import InMemoryEvidenceStore, default_pipeline
 from core.evidence import SqlEvidenceStore
 from core.graph import GraphRepository
 from core.replay import trace_store
 from core.storage import Database
 from core.storage import schema as t
 from core.verification.llm import CachedLLM, LLMEntailmentVerifier, SqlLLMCache
-from core.verification.pack import PackRegistry
-from demos import phase3_verification as phase3
-from demos import phase5_confidence as phase5
+from tests.kit import PLUGINS, packs, service
+from tests.kit import component as planted
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(scope="module")
 def audit_db(tmp_path_factory) -> Path:
-    """A database file with: two phase-5 audits whose evidence is in its evidence store,
-    and a phase-3 audit whose LLM answers are in its LLM cache."""
+    """A database file with: two kit audits of the clean service file whose evidence is in
+    its evidence store, and the planted-claims audit whose LLM answers are in its LLM cache."""
     path = tmp_path_factory.mktemp("cli") / "audit.db"
     with Database.at(str(path)) as db:
         repo = GraphRepository(db)
         evidence = SqlEvidenceStore(db)
-        p = phase5.clean_file(evidence)
-        repo.save(phase5._pipeline(evidence).audit(p).trace)
-        repo.save(phase5._pipeline(evidence, priors=False).audit(p).trace)
+        p = service.clean_file(evidence)
+        repo.save(service.pipeline(evidence).audit(p).trace)
+        repo.save(service.pipeline(evidence, priors_on=False).audit(p).trace)
 
-        store = phase3.InMemoryEvidenceStore()  # this audit's evidence stays out of the db
-        records = phase3.ingest(store)
-        receipt = records["receipt"]
-        scripted = phase3.scripted_llm(receipt.by_content("Purpose:"), receipt.by_content("Note:"))
+        store = InMemoryEvidenceStore()  # this audit's evidence stays out of the db
+        records = planted.ingest(store)
+        quote = records["quote"]
+        scripted = planted.scripted_llm(quote.by_content("Purpose:"), quote.by_content("Note:"))
         llm = CachedLLM(scripted, SqlLLMCache(db))
-        pipe = default_pipeline(
-            store, packs=PackRegistry.from_dir(phase3.PACKS), free_text=LLMEntailmentVerifier(llm)
-        )
-        repo.save(pipe.audit(phase3.propose(records)).trace)
+        pipe = default_pipeline(store, packs=packs(), free_text=LLMEntailmentVerifier(llm))
+        repo.save(pipe.audit(planted.propose_planted(records)).trace)
     return path
 
 
@@ -86,21 +83,38 @@ def test_verify_with_the_current_head(capsys, db_file):
     assert code == 1 and "is not in the chain" in out
 
 
-def test_verify_fails_on_a_tampered_trace(capsys, db_file):
-    first = ids(db_file)[0]
+def _tamper(db_file, trace_id: str, old: str, new: str) -> None:
     with Database.at(str(db_file)) as db, db.engine.begin() as conn:
         conn.exec_driver_sql("DROP TRIGGER traces_no_update")
-        text = conn.execute(t.traces.select().where(t.traces.c.trace_id == first)).first().json
+        text = conn.execute(t.traces.select().where(t.traces.c.trace_id == trace_id)).first().json
+        assert old in text
         conn.execute(
             update(t.traces)
-            .where(t.traces.c.trace_id == first)
-            .values(json=text.replace("0.43", "0.99", 1))
+            .where(t.traces.c.trace_id == trace_id)
+            .values(json=text.replace(old, new, 1))
         )
+
+
+def test_verify_fails_on_a_tampered_trace(capsys, db_file):
+    """An edit to the embedded proposal breaks the trace's own proposal hash."""
+    first = ids(db_file)[0]
+    _tamper(db_file, first, '"agent_version":"0.4.0"', '"agent_version":"0.4.1"')
     code, out, _ = run(capsys, "verify", "--db", db_file)
     assert code == 1 and "audit log FAILED" in out and "changed after it was logged" in out
     # and the edited trace can't be replayed either
-    code, out, _ = run(capsys, "replay", "--db", db_file, first)
+    code, out, _ = run(capsys, "replay", "--db", db_file, "--plugins", PLUGINS, first)
     assert code == 1 and "the stored trace is invalid" in out
+
+
+def test_an_edited_rule_snapshot_fails_verify_and_diverges_on_replay(capsys, db_file):
+    """The rule snapshot is not covered by a trace-internal hash; the log and replay catch
+    an edit to it (the replay re-evaluates the shipped rule and differs)."""
+    first = ids(db_file)[0]
+    _tamper(db_file, first, "0.43", "0.99")
+    code, out, _ = run(capsys, "verify", "--db", db_file)
+    assert code == 1 and "changed after it was logged" in out
+    code, out, _ = run(capsys, "replay", "--db", db_file, "--plugins", PLUGINS, first)
+    assert code == 1 and "DIVERGED" in out and "policy_rules" in out
 
 
 def test_a_missing_database_is_a_usage_error(capsys, tmp_path):
@@ -120,20 +134,22 @@ def test_a_command_is_required(capsys):
 
 def test_replay_one(capsys, db_file):
     trace_id = ids(db_file)[0]
-    code, out, _ = run(capsys, "replay", "--db", db_file, trace_id)
+    code, out, _ = run(capsys, "replay", "--db", db_file, "--plugins", PLUGINS, trace_id)
     assert code == 0 and out.strip() == f"replay of {trace_id}: IDENTICAL"
 
 
 def test_replay_all_including_the_llm_audit(capsys, db_file):
-    code, out, _ = run(capsys, "replay", "--db", db_file, "--all")
+    code, out, _ = run(capsys, "replay", "--db", db_file, "--plugins", PLUGINS, "--all")
     assert code == 0, out
     assert out.count(": IDENTICAL") == 3
 
 
 def test_replay_against_the_live_evidence_store(capsys, db_file):
-    """The phase-5 audits' evidence is in the database; the phase-3 audit's isn't, so a
-    replay against the live store diverges for it, and only for it."""
-    code, out, _ = run(capsys, "replay", "--db", db_file, "--all", "--live-store")
+    """The service audits' evidence is in the database; the planted-claims audit's isn't,
+    so a replay against the live store diverges for it, and only for it."""
+    code, out, _ = run(
+        capsys, "replay", "--db", db_file, "--plugins", PLUGINS, "--all", "--live-store"
+    )
     assert code == 1
     assert out.count(": IDENTICAL") == 2 and out.count(": DIVERGED") == 1
     assert "first divergent stage: resolve_references" in out
@@ -155,7 +171,7 @@ def test_replay_nothing(capsys, tmp_path):
 def test_replay_without_the_cached_llm_answers_fails(capsys, db_file):
     with Database.at(str(db_file)) as db, db.engine.begin() as conn:
         conn.execute(t.llm_cache.delete())
-    code, out, _ = run(capsys, "replay", "--db", db_file, "--all")
+    code, out, _ = run(capsys, "replay", "--db", db_file, "--plugins", PLUGINS, "--all")
     assert code == 1 and out.count(": IDENTICAL") == 2 and "LLMCacheMiss" in out
 
 
@@ -167,7 +183,7 @@ def test_the_catalog_rebuilds_the_recorded_versions(db_file):
         repo = GraphRepository(db)
         for trace_id in repo.trace_ids():
             trace = repo.load_trace(trace_id)
-            pipe = pipeline_for(trace, trace_store(trace), db)
+            pipe = pipeline_for(trace, trace_store(trace), db, plugins=PLUGINS)
             assert pipe.versions_for(trace.proposal.task.kind) == trace.component_versions
 
 
@@ -202,3 +218,19 @@ def test_python_dash_m_cli(db_file):
     )
     assert out.returncode == 0, out.stderr
     assert out.stdout.startswith("audit log OK")
+
+
+# ---------------------------------------------------------------- --plugins
+
+
+def test_replay_needs_the_plugins_that_audited_it(capsys, db_file):
+    """The shipped plugins directory holds no kit packs: the recorded versions can't be
+    rebuilt, and the replay says which component is missing instead of guessing."""
+    trace_id = ids(db_file)[0]
+    code, out, _ = run(capsys, "replay", "--db", db_file, trace_id)
+    assert code == 1 and "VERSION_MISMATCH" in out
+
+
+def test_a_missing_plugins_directory_is_a_usage_error(capsys, db_file, tmp_path):
+    code, out, err = run(capsys, "replay", "--db", db_file, "--plugins", tmp_path / "nope", "--all")
+    assert code == 2 and out == "" and "no plugins directory" in err

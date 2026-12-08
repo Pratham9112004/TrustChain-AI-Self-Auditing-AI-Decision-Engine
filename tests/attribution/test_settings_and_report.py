@@ -11,18 +11,19 @@ from core.attribution.settings import (
     RecommendationSettings,
 )
 from core.contracts import Concern, ErrorCategory, ReferenceMode
-from demos import phase8_attribution as demo
+from tests.kit import PLUGINS
+from tests.kit import planted as demo
 
-DIR = demo.PLUGINS / "attribution"
+DIR = PLUGINS / "attribution"
 
 
-def test_shipped_settings_load_and_are_versioned():
+def test_kit_settings_load_and_are_versioned():
     reg = AttributionRegistry.from_dir(DIR)
-    loan, expense = reg.for_task("loan_underwriting"), reg.for_task("expense_reimbursement")
-    assert loan.attribution == "loan" and expense.attribution == "expense"
-    assert loan.regret.needless_block == 0.5 and expense.regret.needless_block == 0.3
-    assert loan.version.startswith("loan@") and loan.version != expense.version
-    assert loan.version == AttributionSettings.from_yaml(DIR / "loan.yaml").version
+    service, component = reg.for_task("select_service"), reg.for_task("adopt_component")
+    assert service.attribution == "service" and component.attribution == "component"
+    assert service.regret.needless_block == 0.5 and component.regret.needless_block == 0.3
+    assert service.version.startswith("service@") and service.version != component.version
+    assert service.version == AttributionSettings.from_yaml(DIR / "service.yaml").version
     assert reg.for_task("unknown_kind") is reg.default
 
 
@@ -74,7 +75,7 @@ def test_report_totals_add_up(small, production):
     assert sum(c.primary for c in report.by_cause) == sum(1 for a in atts if a.regret > 0)
     wrong = sum(1 for a in atts if a.proposal_wrong)
     assert sum(a.wrong_proposals for a in report.agents) == wrong
-    assert {a.agent for a in report.agents} >= {"mock-underwriter@0.8.1-score-bug"}
+    assert {a.agent for a in report.agents} >= {"mock-selector@0.8.1-score-bug"}
     for s in report.by_source:
         assert s.category in (
             ErrorCategory.BAD_EVIDENCE, ErrorCategory.MISSING_EVIDENCE,

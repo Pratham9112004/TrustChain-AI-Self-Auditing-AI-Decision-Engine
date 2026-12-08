@@ -1,0 +1,65 @@
+{
+  "case_id": "CMP-E09",
+  "domain": "component",
+  "task_kind": "adopt_component",
+  "description": "Known-hard cases: European number format, an ambiguous slash date, a free-text contradiction.",
+  "records": [
+    {
+      "key": "quote",
+      "adapter": "text",
+      "source_type": "vendor_quote",
+      "issuer": null,
+      "text": "Linden Systems\nQuote no. Q-83843\nDate: 03/04/2026\nVendor: Linden Systems\nContact: J. Doe\nTotal: 1.234,50 EUR\nBilling account ****4421\n"
+    },
+    {
+      "key": "memo",
+      "adapter": "text",
+      "source_type": "request_memo",
+      "issuer": null,
+      "text": "Request memo CMP-E09\nPurpose: Personal sandbox for experiments, not production use\n"
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_amount",
+      "field": "quote.total",
+      "value": 1234.5,
+      "unit": "EUR",
+      "cites": [
+        {
+          "record": "quote",
+          "contains": "Total:"
+        }
+      ],
+      "gold": "supported",
+      "category": "hard_european_number"
+    },
+    {
+      "id": "clm_date",
+      "field": "quote.date",
+      "value": "2026-04-03",
+      "cites": [
+        {
+          "record": "quote",
+          "contains": "Date:"
+        }
+      ],
+      "gold": "supported",
+      "category": "hard_ambiguous_date"
+    },
+    {
+      "id": "clm_purpose",
+      "field": "component.purpose",
+      "value": "Customer billing system",
+      "cites": [
+        {
+          "record": "memo",
+          "contains": "Purpose:"
+        }
+      ],
+      "gold": "contradicted",
+      "category": "free_text_contradicted"
+    }
+  ],
+  "gold_omissions": []
+}

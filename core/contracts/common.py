@@ -36,7 +36,7 @@ Probability = Annotated[float, Field(ge=0.0, le=1.0)]
 #: JSON scalar value a claim can carry. Domain meaning comes from the field path.
 ScalarValue = bool | int | float | str | None
 
-#: Dotted, lowercase field path in the domain vocabulary, e.g. ``applicant.annual_income``.
+#: Dotted, lowercase field path in the domain vocabulary, e.g. ``project.annual_budget``.
 FieldPath = Annotated[
     str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$", max_length=128)
 ]

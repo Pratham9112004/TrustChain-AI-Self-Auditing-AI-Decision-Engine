@@ -50,9 +50,9 @@ def test_external_refs_are_everything_the_agent_points_at_outside_its_proposal(e
     assert refs == tuple(sorted(refs))
     assert set(refs).isdisjoint(p.local_ids())
     assert set(p.evidence_refs) <= set(refs)
-    assert "ev_employer_letter" in refs  # cited by a claim, does not exist
-    assert "rule_loan.max_dti" in refs  # cited by the rationale
-    assert "src_bureau_2026_11" in refs  # a tool call's result source
+    assert "ev_vendor_sla_letter" in refs  # cited by a claim, does not exist
+    assert "rule_service.max_cost_share" in refs  # cited by the rationale
+    assert "src_registry_2026_11" in refs  # a tool call's result source
 
 
 def test_external_refs_skip_the_agents_own_ids(proposal):

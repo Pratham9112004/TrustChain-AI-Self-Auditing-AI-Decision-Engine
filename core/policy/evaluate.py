@@ -19,7 +19,7 @@ since an agent claim verified against an observation adds nothing to it. The rul
 evaluated in each world, on every claim it reads there. The result is that status
 only if every claim in every world gives the same answer; any disagreement, or a value
 that cannot be compared (wrong unit, wrong type), makes it NOT_EVALUABLE. So a disputed
-income that clears the minimum on both readings still passes, and a disputed income
+score that clears the minimum on both readings still passes, and a disputed score
 that clears it on one reading only is not evaluable (its ``on_missing`` effect applies).
 """
 

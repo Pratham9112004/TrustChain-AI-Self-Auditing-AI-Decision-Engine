@@ -1,1 +1,1 @@
-"""Domain-agnostic auditor core. Imports nothing from plugins, sdk, api, demos or simulator."""
+"""Domain-agnostic auditor core. Imports nothing else from the project (ADR-001)."""

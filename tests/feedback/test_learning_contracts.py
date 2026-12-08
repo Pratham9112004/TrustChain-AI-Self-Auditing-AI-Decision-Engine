@@ -30,12 +30,12 @@ EMPTY = BetaState(prior=PRIOR, correct=0.0, wrong=0.0, checks=0)
 SMALL = CalibrationSettings(window=60, min_samples=10, min_per_class=2, isotonic_min=40)
 
 
-def check(correct: bool, source_type: str = "paystub", n: int = 0) -> SourceCheck:
+def check(correct: bool, source_type: str = "doc.requirements", n: int = 0) -> SourceCheck:
     return SourceCheck(
         observation_id=f"obs_{n}",
         source_id=f"src_{n}",
         source_type=source_type,
-        field="applicant.monthly_income",
+        field="project.monthly_budget",
         stated=5200.0,
         actual=5200.0 if correct else 6000.0,
         correct=correct,
@@ -80,7 +80,7 @@ def test_discounting_lets_a_degrading_source_fall_faster():
 def _update(**changes) -> dict:
     after = EMPTY.updated((check(True),), 0.98)
     base = {
-        "source_type": "paystub",
+        "source_type": "doc.requirements",
         "discount": 0.98,
         "before": EMPTY,
         "after": after,
@@ -97,7 +97,7 @@ def test_a_reliability_update_recomputes_from_its_checks():
     with pytest.raises(ValidationError, match="its checks give"):
         ReliabilityUpdate(**_update(after=forged))
     with pytest.raises(ValidationError, match="its source type"):
-        ReliabilityUpdate(**_update(checks=(check(True, "api.credit_bureau"),)))
+        ReliabilityUpdate(**_update(checks=(check(True, "api.vendor_registry"),)))
     moved = BetaState(prior=BetaPrior(alpha=1, beta=1), correct=1.0, wrong=0.0, checks=1)
     with pytest.raises(ValidationError, match="prior cannot change"):
         ReliabilityUpdate(**_update(after=moved))
@@ -207,7 +207,7 @@ def record(**changes) -> dict:
         "id": "fb_1",
         "outcome_id": "out_1",
         "trace_id": "trc_1",
-        "adapter": "loan_repayment@1.0.0",
+        "adapter": "revealed_decision@1.0.0",
         "proposed_decision": "approve",
         "verdict": "allow",
         "proposal_correct": True,
@@ -229,13 +229,15 @@ def test_ledger_entries_carry_exactly_their_payload():
     rel = ReliabilityUpdate(**_update())
     cal = calibration_update(None, points(20), SMALL)
     common = {"id": "lu_1", "seq": 1, "triggered_by": ("out_1",), "created_at": T}
-    LedgerEntry(**common, kind=LedgerKind.SOURCE_RELIABILITY, subject="paystub", reliability=rel)
+    LedgerEntry(
+        **common, kind=LedgerKind.SOURCE_RELIABILITY, subject="doc.requirements", reliability=rel
+    )
     LedgerEntry(**common, kind=LedgerKind.CALIBRATION, subject="confidence", calibration=cal)
     bad = [
-        {"kind": LedgerKind.SOURCE_RELIABILITY, "subject": "paystub"},
+        {"kind": LedgerKind.SOURCE_RELIABILITY, "subject": "doc.requirements"},
         {"kind": LedgerKind.SOURCE_RELIABILITY, "subject": "other", "reliability": rel},
         {"kind": LedgerKind.CALIBRATION, "subject": "confidence", "reliability": rel},
-        {"kind": LedgerKind.CALIBRATION, "subject": "paystub", "calibration": cal},
+        {"kind": LedgerKind.CALIBRATION, "subject": "doc.requirements", "calibration": cal},
     ]
     for b in bad:
         with pytest.raises(ValidationError):

@@ -1,7 +1,7 @@
 """Material facts in the case file the agent never claimed (ADR-023).
 
 An agent can be truthful in every claim it makes and still mislead by what it leaves
-out: a bureau default, a rejected approval, a minibar bill. The pack marks such fields
+out: a reported incident, a rejected design review, an exit fee. The pack marks such fields
 *material* (always, or only when the observed value meets a condition). For each material
 field the auditor observed in the case file, and no agent claim is about,
 ``detect_omissions`` records one ``Omission``, which blocks approval (``MATERIAL_OMISSION``).

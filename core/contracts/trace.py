@@ -115,7 +115,7 @@ class ComponentVersions(Contract):
     """Everything on the auditor side whose change could change the verdict (principle 5)."""
 
     auditor: Version
-    policy_pack: Version = Field(description="Policy pack id@version, e.g. 'loan_basic@1.0.0'.")
+    policy_pack: Version = Field(description="Policy pack id@version, e.g. 'service_basic@1.0.0'.")
     verifier: Version
     confidence: Version
     verification_pack: Version | None = Field(

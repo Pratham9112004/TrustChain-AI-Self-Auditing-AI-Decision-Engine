@@ -9,7 +9,7 @@ from pydantic import Field, model_validator
 from core.contracts.common import Contract, NonEmptyText, Slug, Version
 from core.contracts.ids import GRAPH_NODE_PREFIXES, ID_BODY, GraphNodeId
 
-#: An inline citation: a graph node ID in square brackets, e.g. ``[ev_paystub_salary]``.
+#: An inline citation: a graph node ID in square brackets, e.g. ``[ev_requirements_budget]``.
 CITATION_RE = re.compile(
     r"\[((?:" + "|".join(p.value for p in GRAPH_NODE_PREFIXES) + r")_" + ID_BODY + r")\]"
 )

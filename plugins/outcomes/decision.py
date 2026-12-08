@@ -2,9 +2,9 @@
 
 Payload::
 
-    {"correct_decision": "deny", "revealed_facts": {"expense.amount": 412.5}}
+    {"correct_decision": "deny", "revealed_facts": {"quote.total": 412.5}}
 
-e.g. a later expense audit that found the claim was fraudulent. The proposal was right
+e.g. a later review that found the quoted price was wrong. The proposal was right
 if it proposed the revealed decision; an escalation is not judged.
 """
 

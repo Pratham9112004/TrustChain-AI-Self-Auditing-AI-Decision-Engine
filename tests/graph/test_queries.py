@@ -105,13 +105,13 @@ def test_without_raw_content_lineage_says_so():
 
 
 def test_observation_lineage_in_the_example():
-    lin = lineage(build_graph(example_trace()), "obs_dti")
+    lin = lineage(build_graph(example_trace()), "obs_cost_share")
     assert lin.author == "auditor"
     assert lin.verification is None
-    assert [p.claim_id for p in lin.inputs] == ["obs_income_from_bank", "obs_monthly_debt"]
+    assert [p.claim_id for p in lin.inputs] == ["obs_budget_from_billing", "obs_monthly_cost"]
     assert {leaf.evidence_id for leaf in lin.leaves()} == {
-        "ev_bank_payroll",
-        "ev_bureau_obligations",
+        "ev_billing_allocations",
+        "ev_registry_cost",
     }
 
 
@@ -120,7 +120,7 @@ def test_lineage_rejects_non_claims():
     with pytest.raises(KeyError, match="clm_nope"):
         lineage(g, "clm_nope")
     with pytest.raises(ValueError, match="not a claim"):
-        lineage(g, "ev_paystub_salary")
+        lineage(g, "ev_requirements_budget")
 
 
 @pytest.mark.parametrize(
@@ -152,18 +152,20 @@ def test_check_raw_detects_raw_content_that_is_not_the_source():
 
 def test_for_against_in_the_example():
     g = build_graph(example_trace())
-    income = evidence_for_against(g, "clm_income")
-    assert [(x.evidence_id, x.via) for x in income.for_] == [("ev_paystub_salary", "cv_income")]
+    income = evidence_for_against(g, "clm_budget")
+    assert [(x.evidence_id, x.via) for x in income.for_] == [
+        ("ev_requirements_budget", "cv_budget")
+    ]
     assert [(x.evidence_id, x.via, x.conflict_resolved) for x in income.against] == [
-        ("ev_bank_payroll", "cf_income", False)
+        ("ev_billing_allocations", "cf_budget", False)
     ]
     assert income.cited_unverified == ()  # its only citation is already established
-    assert income.for_[0].content == "Annual base salary: 96,000.00 USD"
+    assert income.for_[0].content == "Annual budget: 96,000.00 USD"
 
-    employment = evidence_for_against(g, "clm_employment")
+    employment = evidence_for_against(g, "clm_support_tier")
     assert employment.for_ == employment.against == ()
     (ghost,) = employment.cited_unverified
-    assert ghost.evidence_id == "ev_employer_letter"
+    assert ghost.evidence_id == "ev_vendor_sla_letter"
     assert not ghost.resolved and ghost.content is None
 
 
@@ -183,11 +185,11 @@ def test_resolved_conflicts_are_flagged_on_the_against_side():
 
 def test_for_against_rejects_non_claims():
     with pytest.raises(ValueError, match="not a claim"):
-        evidence_for_against(build_graph(example_trace()), "vd_app_2026_0042")
+        evidence_for_against(build_graph(example_trace()), "vd_dec_2026_0042")
 
 
 def test_claim_ids_lists_agent_claims_first():
     ids = claim_ids(build_graph(example_trace()))
-    assert ids[:3] == ("clm_employment", "clm_income", "clm_monthly_debt")
+    assert ids[:3] == ("clm_budget", "clm_monthly_cost", "clm_support_tier")
     assert all(i.startswith("obs_") for i in ids[3:])
     assert len(ids) == 8

@@ -8,17 +8,17 @@ from core.attribution import Change, CounterfactualRunner, generate_variants
 from core.attribution.settings import AdmissibilitySettings, VariantSettings
 from core.attribution.variants import HistoryCase, PolicyVariant, VariantScores, backtest, gate
 from core.contracts import CauseDetail, Estimator, RegretCosts, VerdictCode
-from core.policy.pack import PolicyRegistry
-from core.verification.pack import PackRegistry
-from demos import phase8_attribution as demo
+from tests.kit import packs as kit_packs
+from tests.kit import planted as demo
+from tests.kit import policies
 
 V = VerdictCode
 
 
 @pytest.fixture(scope="module")
-def loan():
-    policy = PolicyRegistry.from_dir(demo.PLUGINS / "policy_packs").for_task("loan_underwriting")
-    pack = PackRegistry.from_dir(demo.PLUGINS / "verification_packs").for_task("loan_underwriting")
+def service():
+    policy = policies().for_task("select_service")
+    pack = kit_packs().for_task("select_service")
     return policy, pack
 
 
@@ -26,34 +26,34 @@ def by_id(variants: tuple[PolicyVariant, ...]) -> dict[str, PolicyVariant]:
     return {v.id: v for v in variants}
 
 
-def test_threshold_moves_are_relative_and_go_both_ways(loan):
-    policy, pack = loan
+def test_threshold_moves_are_relative_and_go_both_ways(service):
+    policy, pack = service
     v = by_id(generate_variants(policy, pack, VariantSettings()))
-    tight = v["tighten:rule_loan.max_dti:0.1"]
+    tight = v["tighten:rule_service.max_cost_share:0.1"]
     assert tight.rule.operand == pytest.approx(0.387)  # type: ignore[union-attr]
     assert tight.detail is CauseDetail.THRESHOLD_TOO_LOOSE
-    assert v["loosen:rule_loan.max_dti:0.05"].rule.operand == pytest.approx(0.4515)  # type: ignore[union-attr]
+    assert v["loosen:rule_service.max_cost_share:0.05"].rule.operand == pytest.approx(0.4515)  # type: ignore[union-attr]
     # an integer limit stays an integer, rounded outward
-    assert v["tighten:rule_loan.min_credit_score:0.025"].rule.operand == 636  # type: ignore[union-attr]
-    assert v["loosen:rule_loan.min_credit_score:0.025"].rule.operand == 604  # type: ignore[union-attr]
-    assert v["tighten:rule_loan.large_loan_review:0.1"].rule.above == 45000  # type: ignore[union-attr]
+    assert v["tighten:rule_service.min_trust_score:0.025"].rule.operand == 636  # type: ignore[union-attr]
+    assert v["loosen:rule_service.min_trust_score:0.025"].rule.operand == 604  # type: ignore[union-attr]
+    assert v["tighten:rule_service.large_contract_review:0.1"].rule.above == 45000  # type: ignore[union-attr]
     assert all(x.rule.version != "1.0.0" for x in v.values())
 
 
-def test_guards_soft_and_missing_variants(loan):
-    policy, pack = loan
+def test_guards_soft_and_missing_variants(service):
+    policy, pack = service
     v = by_id(generate_variants(policy, pack, VariantSettings()))
-    guard = v["guard:bureau.has_default"]
+    guard = v["guard:registry.has_incident"]
     assert guard.adds and guard.detail is CauseDetail.MATERIAL_FIELD_UNGUARDED
-    assert guard.rule.id == "rule_loan.guard_bureau_has_default"
-    assert "harden:rule_loan.identity_corroborated" in v
-    assert "missing:rule_loan.identity_corroborated" in v
+    assert guard.rule.id == "rule_service.guard_registry_has_incident"
+    assert "harden:rule_service.owner_corroborated" in v
+    assert "missing:rule_service.owner_corroborated" in v
     # fields a rule already reads get no guard
-    assert not any(k.startswith("guard:applicant.dti") for k in v)
+    assert not any(k.startswith("guard:service.cost_share") for k in v)
 
 
-def test_settings_switch_variant_families_off(loan):
-    policy, pack = loan
+def test_settings_switch_variant_families_off(service):
+    policy, pack = service
     off = VariantSettings(
         steps=(0.05,), loosen=False, material_guards=False, strengthen_missing=False,
         harden_soft=False,
@@ -63,16 +63,16 @@ def test_settings_switch_variant_families_off(loan):
     assert generate_variants(None, pack, VariantSettings()) == ()
 
 
-def test_apply_replaces_or_adds_and_refuses_what_does_not_fit(loan):
-    policy, pack = loan
+def test_apply_replaces_or_adds_and_refuses_what_does_not_fit(service):
+    policy, pack = service
     v = by_id(generate_variants(policy, pack, VariantSettings()))
     rules = policy.rules
-    replaced = v["tighten:rule_loan.max_dti:0.1"].apply(rules)
+    replaced = v["tighten:rule_service.max_cost_share:0.1"].apply(rules)
     assert replaced is not None and len(replaced) == len(rules)
-    added = v["guard:bureau.has_default"].apply(rules)
+    added = v["guard:registry.has_incident"].apply(rules)
     assert added is not None and len(added) == len(rules) + 1
-    assert v["guard:bureau.has_default"].apply(added) is None  # already there
-    assert v["tighten:rule_loan.max_dti:0.1"].apply(()) is None  # no rule to replace
+    assert v["guard:registry.has_incident"].apply(added) is None  # already there
+    assert v["tighten:rule_service.max_cost_share:0.1"].apply(()) is None  # no rule to replace
 
 
 def test_gate_treats_warnings_as_allow():
@@ -91,10 +91,10 @@ def scores(estimator: Estimator, saved: list[float], changed: list[bool]) -> Var
 
 
 def _dummy() -> PolicyVariant:
-    policy = PolicyRegistry.from_dir(demo.PLUGINS / "policy_packs").for_task("loan_underwriting")
+    policy = policies().for_task("select_service")
     assert policy is not None
     return by_id(generate_variants(policy, None, VariantSettings()))[
-        "tighten:rule_loan.max_dti:0.1"
+        "tighten:rule_service.max_cost_share:0.1"
     ]
 
 
@@ -127,7 +127,7 @@ def test_backtest_uses_expected_regret_only_when_every_case_knows_it(small):
     def block(trace, v, rules):
         return V.BLOCK
 
-    costs = {"loan_underwriting": RegretCosts()}
+    costs = {"select_service": RegretCosts()}
     exp = backtest([variant], [HistoryCase(t, False, 0.25) for t in traces], block, costs)
     real = backtest(
         [variant], [HistoryCase(t, False, 0.25 if i else None) for i, t in enumerate(traces)],

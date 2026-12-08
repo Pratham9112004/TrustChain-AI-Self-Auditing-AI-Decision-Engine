@@ -11,7 +11,8 @@ coverage.xml
 dist/
 build/
 .env
-node_modules/
 
-# Runtime data (simulator output, local SQLite store)
+# Local runtime data (SQLite stores, generated eval reports)
 data/
+*.db
+eval-report.md

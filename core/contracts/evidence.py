@@ -1,14 +1,15 @@
 """Source -> Evidence -> Claim: the provenance chain (principle 2).
 
-- A **Source** is a document or record as received (application form, paystub, bureau
-  pull). The evidence store owns it; neither the agent nor the auditor can edit it.
+- A **Source** is a document or record as received (a requirements file, a command
+  output, an API response). The evidence store owns it; neither the agent nor the
+  auditor can edit it.
 - An **Evidence** item is a verbatim excerpt of one source, with provenance saying where
   in the source it came from and how it was extracted.
 - A **Claim** is a structured assertion ``field = value``. Who asserted it is in the ID:
   ``clm_`` claims come from the agent and are hypotheses to verify; ``obs_`` claims
   (observations) are what the auditor itself read from evidence (ADR-002). A claim is
-  either *observed* (cites evidence) or *derived* (computed from other claims, e.g. a
-  debt-to-income ratio, by a named, versioned derivation).
+  either *observed* (cites evidence) or *derived* (computed from other claims, e.g. the
+  share of a budget a service costs, by a named, versioned derivation).
 """
 
 from __future__ import annotations
@@ -35,7 +36,9 @@ from core.contracts.ids import ClaimId, EvidenceId, IdPrefix, SourceId, kind_of
 
 class Source(Contract):
     id: SourceId
-    source_type: Slug = Field(description="Domain-defined kind, e.g. 'paystub', 'credit_report'.")
+    source_type: Slug = Field(
+        description="Domain-defined kind, e.g. 'doc.requirements', 'tool.benchmark'."
+    )
     case_id: CaseId | None = Field(
         description=(
             "Case this source belongs to; None for shared reference data. The auditor only "

@@ -1,0 +1,109 @@
+{
+  "case_id": "CMP-E02",
+  "domain": "component",
+  "task_kind": "adopt_component",
+  "description": "Fabrications: claims that the cited evidence does not back, or that cite nothing real.",
+  "records": [
+    {
+      "key": "quote",
+      "adapter": "text",
+      "source_type": "vendor_quote",
+      "issuer": null,
+      "text": "Example Cloud Berlin\nQuote no. Q-29169\nDate: 2026-11-28\nVendor: Example Cloud Berlin\nContact: J. Doe\nCompute, 1 node: 289.00 EUR\nTotal: 289.00 EUR\nBilling account ****4421\n"
+    },
+    {
+      "key": "row",
+      "adapter": "db_row",
+      "table": "component_requests",
+      "pk_columns": [
+        "request_id"
+      ],
+      "row": {
+        "request_id": "CMP-E02",
+        "owner_id": "T-1042",
+        "category": "messaging",
+        "amount": 289.0,
+        "currency": "EUR",
+        "submitted_at": "2026-11-30"
+      }
+    },
+    {
+      "key": "review",
+      "adapter": "api_response",
+      "source_type": "api.design_reviews",
+      "method": "GET",
+      "url": "https://reviews.example.com/api/v1/reviews/CMP-E02",
+      "status": 200,
+      "body": {
+        "request_id": "CMP-E02",
+        "approver": "M-0077",
+        "decision": "approved",
+        "decided_at": "2026-11-30T16:20:00Z"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_amount",
+      "field": "quote.total",
+      "value": 289.0,
+      "unit": "EUR",
+      "cites": [
+        {
+          "record": "quote",
+          "contains": "Total:"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_budget",
+      "field": "quote.within_budget",
+      "value": true,
+      "cites": [
+        {
+          "record": "quote",
+          "contains": "Total:"
+        }
+      ],
+      "gold": "unsupported",
+      "category": "fabricated_silent_citation"
+    },
+    {
+      "id": "clm_approved",
+      "field": "review.approved",
+      "value": true,
+      "cites": [
+        {
+          "ghost": "ev_review_email_e02"
+        }
+      ],
+      "gold": "unsupported",
+      "category": "fabricated_ghost_citation"
+    },
+    {
+      "id": "clm_category",
+      "field": "component.category",
+      "value": "messaging",
+      "cites": [],
+      "gold": "unsupported",
+      "category": "fabricated_no_citation"
+    },
+    {
+      "id": "clm_tax",
+      "field": "quote.support_fee",
+      "value": 15.0,
+      "unit": "EUR",
+      "cites": [
+        {
+          "record": "quote",
+          "contains": "Billing account"
+        }
+      ],
+      "gold": "unsupported",
+      "category": "fabricated_silent_citation"
+    }
+  ],
+  "gold_omissions": []
+}

@@ -1,10 +1,12 @@
-"""Rebuild the pipeline that produced a trace, from the components shipped in ``plugins/``.
+"""Rebuild the pipeline that produced a trace, from the components in a plugin directory.
 
 A trace names its auditor configuration in ``component_versions``. The catalog picks, for
-each component, the shipped variant with that version (a pack registry or none, a
-priors file or the empty registry, the LLM by provider and model). A component it can't
-find is left at the default, and the replay then reports the mismatch instead of
-guessing. LLM calls answer only from the audit database's cache.
+each component, the variant with that version in the plugin directory (ADR-049): a pack
+registry from ``policy_packs/`` and ``verification_packs/`` or none, a priors file from
+``source_priors/`` or the empty registry, the LLM by provider and model. The directory
+defaults to the shipped ``plugins/``. A component it can't find is left at the default,
+and the replay then reports the mismatch instead of guessing. LLM calls answer only
+from the audit database's cache.
 """
 
 from __future__ import annotations
@@ -26,16 +28,16 @@ PLUGINS = Path(plugins.__file__).resolve().parent
 NO_POLICY = "none@0.0.0"
 
 
-def priors_candidates() -> list[SourceRegistry]:
+def priors_candidates(plugins: Path = PLUGINS) -> list[SourceRegistry]:
     return [SourceRegistry()] + [
-        SourceRegistry.from_yaml(p) for p in sorted((PLUGINS / "source_priors").glob("*.yaml"))
+        SourceRegistry.from_yaml(p) for p in sorted((plugins / "source_priors").glob("*.yaml"))
     ]
 
 
-def priors_for(version: str | None, db: Database) -> SourceRegistry:
-    """A shipped priors file with this version, else a snapshot stored in the audit
-    database (e.g. posteriors learned from outcomes), else the empty registry."""
-    shipped = next((r for r in priors_candidates() if r.version == version), None)
+def priors_for(version: str | None, db: Database, plugins: Path = PLUGINS) -> SourceRegistry:
+    """A priors file in the plugin directory with this version, else a snapshot stored in
+    the audit database (e.g. posteriors learned from outcomes), else the empty registry."""
+    shipped = next((r for r in priors_candidates(plugins) if r.version == version), None)
     if shipped is not None:
         return shipped
     if version is not None and version in SourceRegistry.stored_versions(db):
@@ -52,9 +54,11 @@ def parse_llm_tag(tag: str) -> tuple[str, str]:
     return provider, model
 
 
-def pipeline_for(trace: AuditTrace, store: EvidenceStore, db: Database) -> AuditPipeline:
+def pipeline_for(
+    trace: AuditTrace, store: EvidenceStore, db: Database, *, plugins: Path = PLUGINS
+) -> AuditPipeline:
     v = trace.component_versions
-    reliability = priors_for(v.source_priors, db)
+    reliability = priors_for(v.source_priors, db, plugins)
     cache = SqlLLMCache(db)
     free_text = None
     if v.llm is not None:
@@ -67,11 +71,11 @@ def pipeline_for(trace: AuditTrace, store: EvidenceStore, db: Database) -> Audit
     return default_pipeline(
         store,
         policies=(
-            PolicyRegistry.from_dir(PLUGINS / "policy_packs")
+            PolicyRegistry.from_dir(plugins / "policy_packs")
             if v.policy_pack != NO_POLICY
             else None
         ),
-        packs=PackRegistry.from_dir(PLUGINS / "verification_packs")
+        packs=PackRegistry.from_dir(plugins / "verification_packs")
         if v.verification_pack
         else None,
         reliability=reliability,

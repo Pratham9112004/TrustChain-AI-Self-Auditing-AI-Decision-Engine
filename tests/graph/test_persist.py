@@ -93,9 +93,9 @@ def test_the_index_is_queryable_with_sql(db):
             .order_by(t.graph_edges.c.src, t.graph_edges.c.dst)
         ).all()
     assert [tuple(r) for r in contradicting] == [
-        ("ev_bank_payroll", "clm_income"),
-        ("ev_bank_payroll", "obs_salary"),
-        ("ev_paystub_salary", "obs_income_from_bank"),
+        ("ev_billing_allocations", "clm_budget"),
+        ("ev_billing_allocations", "obs_budget"),
+        ("ev_requirements_budget", "obs_budget_from_billing"),
     ]
 
 

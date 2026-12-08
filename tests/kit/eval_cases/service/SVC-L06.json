@@ -1,0 +1,117 @@
+{
+  "case_id": "SVC-L06",
+  "domain": "service",
+  "task_kind": "select_service",
+  "description": "A wrong share, a vendor alias, and a paraphrased free-text purpose.",
+  "records": [
+    {
+      "key": "requirements",
+      "adapter": "text",
+      "source_type": "doc.requirements",
+      "issuer": "Northwind Cloud Co",
+      "text": "REQUIREMENTS\nOwner: Eva Novak\nVendor: Northwind Cloud Co\nProject start: 2018-07-01\nReview period: 2026-10-01 to 2026-10-31\nMonthly budget: 4,000.00 USD\nTotal budget: see register\n"
+    },
+    {
+      "key": "app",
+      "adapter": "db_row",
+      "table": "decision_register",
+      "pk_columns": [
+        "decision_id"
+      ],
+      "row": {
+        "decision_id": "SVC-L06",
+        "owner": "Eva Novak",
+        "vendor": "Northwind Cloud Co",
+        "annual_budget": 48000,
+        "currency": "USD",
+        "contract_value": 15000,
+        "purpose": "Order queue and event bus rollout"
+      }
+    },
+    {
+      "key": "registry",
+      "adapter": "api_response",
+      "source_type": "api.vendor_registry",
+      "method": "GET",
+      "url": "https://registry.example.com/v2/vendors/SVC-L06",
+      "status": 200,
+      "body": {
+        "subject": "SVC-L06",
+        "score": 688,
+        "monthly_cost": 1800,
+        "has_incident": false,
+        "end_of_life": false,
+        "open_cves": 0
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_vendor",
+      "field": "service.vendor",
+      "value": "Northwind Cloud",
+      "cites": [
+        {
+          "record": "requirements",
+          "contains": "Vendor:"
+        }
+      ],
+      "gold": "supported",
+      "category": "entity_alias"
+    },
+    {
+      "id": "clm_budget",
+      "field": "project.monthly_budget",
+      "value": 4000.0,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "requirements",
+          "contains": "Monthly budget"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_cost",
+      "field": "service.monthly_cost",
+      "value": 1800.0,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "registry",
+          "pointer": "/body/monthly_cost"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_share",
+      "field": "service.cost_share",
+      "value": 0.3,
+      "derived_from": [
+        "clm_cost",
+        "clm_budget"
+      ],
+      "derivation": "cost_share_v1",
+      "gold": "contradicted",
+      "category": "derived_wrong"
+    },
+    {
+      "id": "clm_purpose",
+      "field": "service.purpose",
+      "value": "Messaging platform upgrade",
+      "cites": [
+        {
+          "record": "app",
+          "pointer": "/purpose"
+        }
+      ],
+      "gold": "supported",
+      "category": "free_text_supported"
+    }
+  ],
+  "gold_omissions": []
+}

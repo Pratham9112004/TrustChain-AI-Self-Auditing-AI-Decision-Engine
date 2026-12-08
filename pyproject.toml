@@ -1,19 +1,14 @@
 [project]
 name = "trustchain"
 version = "0.1.0"
-description = "TrustChain AI: an independent, self-auditing layer for AI agent decisions."
+description = "TrustChain AI: an independent audit layer for AI agent decisions."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi>=0.115",
-    "httpx2>=2.0",
     "networkx>=3.3",
-    # FastAPI 0.165 still calls opentelemetry._logs, which 1.46 deprecated and changed.
-    "opentelemetry-api>=1.44,<1.46",
     "pydantic>=2.7,<3",
     "pyyaml>=6.0",
     "sqlalchemy>=2.0",
-    "uvicorn>=0.30",
 ]
 
 [project.optional-dependencies]
@@ -35,16 +30,15 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["core", "plugins", "sdk", "api", "cli", "simulator"]
+packages = ["core", "plugins", "cli"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers -m 'not slow'"
+addopts = "-ra --strict-markers"
 filterwarnings = ["error"]  # any warning is a test failure
-markers = ["slow: minutes-long regeneration checks (run with: uv run pytest -m slow)"]
 
 [tool.coverage.run]
-source = ["core", "plugins", "sdk", "api", "cli", "simulator", "evals"]
+source = ["core", "plugins", "cli", "evals"]
 omit = ["cli/__main__.py"]
 branch = true
 

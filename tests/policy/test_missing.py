@@ -58,10 +58,10 @@ NAME_TWICE = SourceRequirementRule(
     on_fail="flag",
     on_missing="flag",
 )
-LOAN_RULES = (INCOME_REQUIRED, MAX_RATIO, MIN_SCORE, NAME_TWICE)
+RULES = (INCOME_REQUIRED, MAX_RATIO, MIN_SCORE, NAME_TWICE)
 
 
-def audit(case: Case, rules=LOAN_RULES, pack=PACK):
+def audit(case: Case, rules=RULES, pack=PACK):
     usable = case.usable()
     conflicts = detect_conflicts(
         usable, pack=pack, registry=REGISTRY, min_margin=0.5, decisive_fields=(), proposal_hash=HASH

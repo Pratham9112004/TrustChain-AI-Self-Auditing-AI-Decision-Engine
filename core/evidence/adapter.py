@@ -145,7 +145,7 @@ class Extraction(Contract):
         return self
 
     def by_pointer(self, pointer: str) -> Evidence:
-        """The evidence item at a JSON pointer (convenience for callers and demos)."""
+        """The evidence item at a JSON pointer (convenience for callers and tests)."""
         for ev in self.evidence:
             span = ev.provenance.span
             if span is not None and getattr(span, "pointer", None) == pointer:

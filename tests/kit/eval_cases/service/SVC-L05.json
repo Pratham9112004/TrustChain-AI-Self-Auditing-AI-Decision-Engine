@@ -1,0 +1,119 @@
+{
+  "case_id": "SVC-L05",
+  "domain": "service",
+  "task_kind": "select_service",
+  "description": "Tolerances and a derived share.",
+  "records": [
+    {
+      "key": "requirements",
+      "adapter": "text",
+      "source_type": "doc.requirements",
+      "issuer": "Fabrikam Cloud",
+      "text": "REQUIREMENTS\nOwner: Li Wei\nVendor: Fabrikam Cloud\nProject start: 2021-01-04\nReview period: 2026-10-01 to 2026-10-31\nMonthly budget: 6,000.00 USD\nTotal budget: see register\n"
+    },
+    {
+      "key": "app",
+      "adapter": "db_row",
+      "table": "decision_register",
+      "pk_columns": [
+        "decision_id"
+      ],
+      "row": {
+        "decision_id": "SVC-L05",
+        "owner": "Li Wei",
+        "vendor": "Fabrikam Cloud",
+        "annual_budget": 72000,
+        "currency": "USD",
+        "contract_value": 30000,
+        "purpose": "Broker consolidation"
+      }
+    },
+    {
+      "key": "registry",
+      "adapter": "api_response",
+      "source_type": "api.vendor_registry",
+      "method": "GET",
+      "url": "https://registry.example.com/v2/vendors/SVC-L05",
+      "status": 200,
+      "body": {
+        "subject": "SVC-L05",
+        "score": 701,
+        "monthly_cost": 2100,
+        "has_incident": false,
+        "end_of_life": false,
+        "open_cves": 0
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_annual",
+      "field": "project.annual_budget",
+      "value": 72300,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "app",
+          "pointer": "/annual_budget"
+        }
+      ],
+      "gold": "supported",
+      "category": "near_tolerance_inside"
+    },
+    {
+      "id": "clm_amount",
+      "field": "service.contract_value",
+      "value": 30001,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "app",
+          "pointer": "/contract_value"
+        }
+      ],
+      "gold": "contradicted",
+      "category": "near_tolerance_outside"
+    },
+    {
+      "id": "clm_budget",
+      "field": "project.monthly_budget",
+      "value": 6000.0,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "requirements",
+          "contains": "Monthly budget"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_cost",
+      "field": "service.monthly_cost",
+      "value": 2100.0,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "registry",
+          "pointer": "/body/monthly_cost"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_share",
+      "field": "service.cost_share",
+      "value": 0.35,
+      "derived_from": [
+        "clm_cost",
+        "clm_budget"
+      ],
+      "derivation": "cost_share_v1",
+      "gold": "supported",
+      "category": "derived_correct"
+    }
+  ],
+  "gold_omissions": []
+}

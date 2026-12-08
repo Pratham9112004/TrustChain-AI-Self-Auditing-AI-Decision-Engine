@@ -35,8 +35,8 @@ def test_make_id_needs_content():
 
 
 def test_kind_of():
-    assert kind_of("rule_loan.max_dti") is IdPrefix.RULE
-    assert kind_of("clm_income") is IdPrefix.AGENT_CLAIM
+    assert kind_of("rule_service.max_cost_share") is IdPrefix.RULE
+    assert kind_of("clm_budget") is IdPrefix.AGENT_CLAIM
     with pytest.raises(ValueError, match="not a prefixed id"):
         kind_of("Income")
     with pytest.raises(ValueError):

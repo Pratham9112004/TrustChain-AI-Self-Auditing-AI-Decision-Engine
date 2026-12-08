@@ -120,14 +120,14 @@ def test_agent_citing_a_source_directly_in_its_rationale():
 def test_derived_claims_are_never_ungrounded():
     p = proposal(
         [
-            claim("clm_income", "ev_1"),
-            claim("clm_ratio", derived_from=("clm_income",), derivation="ratio_v1", value=0.3),
+            claim("clm_budget", "ev_1"),
+            claim("clm_ratio", derived_from=("clm_budget",), derivation="ratio_v1", value=0.3),
             claim("clm_ratio2", derived_from=("clm_ratio",), derivation="double_v1", value=0.6),
         ]
     )
     reasons = {v.claim_id: v.reason for v in audit(p).trace.verifications}
     assert reasons == {
-        "clm_income": None,  # supported: "amount: 10" holds the claimed 10
+        "clm_budget": None,  # supported: "amount: 10" holds the claimed 10
         "clm_ratio": UnsupportedReason.DERIVATION_UNKNOWN,
         "clm_ratio2": UnsupportedReason.DERIVATION_UNKNOWN,
     }

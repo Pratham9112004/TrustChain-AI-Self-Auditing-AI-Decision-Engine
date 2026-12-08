@@ -281,7 +281,8 @@ def test_a_regret_free_verdict_has_no_verdict_game(example):
 
 def test_only_an_admissible_variant_is_recorded(example):
     example["policy_variant"] = {
-        "variant": "tighten:rule_loan.max_dti:0.1", "rule_id": "rule_loan.max_dti",
+        "variant": "tighten:rule_service.max_cost_share:0.1",
+        "rule_id": "rule_service.max_cost_share",
         "detail": "threshold_too_loose", "description": "d", "estimator": "expected",
         "history": 10, "changed": 1, "gain": 0.2, "admissible": False,
     }  # fmt: skip

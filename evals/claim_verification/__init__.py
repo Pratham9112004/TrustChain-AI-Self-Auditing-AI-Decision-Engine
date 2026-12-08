@@ -1,5 +1,5 @@
-"""Phase 3 evaluation: claim verification against a small hand-labelled set (ADR-024).
+"""Claim verification against a small hand-labelled set (ADR-024, ADR-050).
 
-Run ``uv run python -m evals.claim_verification`` to regenerate the report in
-``docs/reports/phase3_claim_verification.md``.
+``uv run python -m evals.claim_verification --cases DIR --packs DIR --report PATH``
+audits every case and writes the report.
 """

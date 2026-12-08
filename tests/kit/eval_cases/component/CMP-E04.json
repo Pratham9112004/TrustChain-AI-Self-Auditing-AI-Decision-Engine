@@ -1,0 +1,74 @@
+{
+  "case_id": "CMP-E04",
+  "domain": "component",
+  "task_kind": "adopt_component",
+  "description": "Units: the right number in the wrong currency.",
+  "records": [
+    {
+      "key": "quote",
+      "adapter": "text",
+      "source_type": "vendor_quote",
+      "issuer": null,
+      "text": "Queue 24\nQuote no. Q-92506\nDate: 2026-11-28\nVendor: Queue 24\nContact: J. Doe\nTotal: 99.99 USD\nBilling account ****4421\n"
+    },
+    {
+      "key": "row",
+      "adapter": "db_row",
+      "table": "component_requests",
+      "pk_columns": [
+        "request_id"
+      ],
+      "row": {
+        "request_id": "CMP-E04",
+        "owner_id": "T-2001",
+        "category": "storage",
+        "amount": 99.99,
+        "currency": "USD",
+        "submitted_at": "2026-11-30"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_amount",
+      "field": "quote.total",
+      "value": 99.99,
+      "unit": "EUR",
+      "cites": [
+        {
+          "record": "quote",
+          "contains": "Total:"
+        }
+      ],
+      "gold": "contradicted",
+      "category": "contradiction_unit"
+    },
+    {
+      "id": "clm_currency",
+      "field": "quote.currency",
+      "value": "USD",
+      "cites": [
+        {
+          "record": "row",
+          "pointer": "/currency"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_owner",
+      "field": "component.owner_id",
+      "value": "T-2001",
+      "cites": [
+        {
+          "record": "row",
+          "pointer": "/owner_id"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    }
+  ],
+  "gold_omissions": []
+}

@@ -1,15 +1,15 @@
-"""Policy packs: a domain's rules as validated YAML (ADR-025).
+"""Policy packs: the rules for a kind of decision, as validated YAML (ADR-025).
 
-A pack is data (``plugins/policy_packs/*.yaml``)::
+A pack is data (``<plugins>/policy_packs/*.yaml``)::
 
-    pack: expense
-    task_kinds: [expense_reimbursement]
+    pack: component
+    task_kinds: [adopt_component]
     conflicts: {min_margin: 0.5}      # optional: how clear a reliability vote must be
     confidence:                       # optional (ADR-029)
       escalation_threshold: 0.5       #   below this, LOW_CONFIDENCE blocks approval
       weights: {source_reliability: 0.5}   # exponents; unnamed components keep defaults
     rules:
-      - id: rule_expense.max_amount
+      - id: rule_component.max_total
         kind: threshold
         version: 1.0.0
         ...

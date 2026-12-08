@@ -2,8 +2,8 @@
 
 This is what makes the verifier independent of the agent (ADR-002, ADR-021). The field an
 excerpt holds is decided by the *pack* (source type + JSON pointer, or source type + text
-pattern), never by the agent's claim. So an agent that cites the "City tax" line for the
-expense total is caught: the auditor reads that line as ``expense.city_tax``.
+pattern), never by the agent's claim. So an agent that cites the "Support fee" line for
+the quoted total is caught: the auditor reads that line as ``quote.support_fee``.
 
 Two kinds of observation (``obs_`` claims):
 
@@ -157,7 +157,7 @@ def _readings_used(o: Claim, by_id: Mapping[str, Claim]) -> set[tuple[str, str]]
 
 def _consistent(inputs: Iterable[Claim], by_id: Mapping[str, Claim]) -> bool:
     """False if the inputs rest on two different readings of one field (e.g. a ratio
-    derived from one income reading, combined with another income reading)."""
+    derived from one budget reading, combined with another budget reading)."""
     seen: dict[str, str] = {}
     for o in inputs:
         for field, oid in _readings_used(o, by_id):

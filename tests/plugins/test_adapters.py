@@ -145,14 +145,14 @@ def test_structured_adapters_refuse_other_records():
 
 
 def test_db_row_adapter():
-    adapter = DbRowAdapter("expense_claims", ["tenant", "claim_id"])
+    adapter = DbRowAdapter("component_requests", ["tenant", "claim_id"])
     row = {"tenant": "t1", "claim_id": 7, "amount": 412.5, "note": None}
     record = adapter.record(row, case_id="C-1", received_at=T0, issuer="db")
-    assert record.uri == "db://expense_claims/tenant=t1,claim_id=7"
-    assert record.source_type == "db.expense_claims"
+    assert record.uri == "db://component_requests/tenant=t1,claim_id=7"
+    assert record.source_type == "db.component_requests"
     x = adapter.extract(record, extracted_at=T0)
     assert x.by_pointer("/amount").provenance.locator == (
-        "table=expense_claims;pk=tenant=t1,claim_id=7;json:/amount"
+        "table=component_requests;pk=tenant=t1,claim_id=7;json:/amount"
     )
     assert x.by_pointer("/note").content == "null"
     assert_rereadable(x)
@@ -168,9 +168,9 @@ def test_db_row_adapter():
     ],
 )
 def test_db_row_adapter_refusals(row, match):
-    adapter = DbRowAdapter("expense_claims", ["claim_id"])
+    adapter = DbRowAdapter("component_requests", ["claim_id"])
     with pytest.raises(ValueError, match=match):
-        adapter.extract(json_record(row, source_type="db.expense_claims"), extracted_at=T0)
+        adapter.extract(json_record(row, source_type="db.component_requests"), extracted_at=T0)
 
 
 def test_db_row_adapter_needs_a_primary_key():

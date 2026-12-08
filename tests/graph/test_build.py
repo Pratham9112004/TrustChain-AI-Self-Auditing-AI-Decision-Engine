@@ -112,11 +112,11 @@ def test_every_reference_is_a_graph_edge():
 
 def test_unresolved_agent_references_become_placeholders():
     g = build_graph(example_trace())
-    ghost = g.nodes["ev_employer_letter"]
+    ghost = g.nodes["ev_vendor_sla_letter"]
     assert ghost["resolved"] is False
     assert ghost["data"] is None
     assert ghost["node_type"] == NodeType.EVIDENCE
-    assert g.has_edge("clm_employment", "ev_employer_letter")
+    assert g.has_edge("clm_support_tier", "ev_vendor_sla_letter")
 
 
 def test_build_is_deterministic():
@@ -130,21 +130,21 @@ def test_build_is_deterministic():
 def test_example_supports_come_from_verifications_and_observations():
     g = build_graph(example_trace())
     assert edges_of(g, EdgeType.SUPPORTS) == {
-        ("ev_paystub_salary", "clm_income", "cv_income"),
-        ("ev_bureau_obligations", "clm_monthly_debt", "cv_monthly_debt"),
-        ("ev_paystub_salary", "obs_salary", "obs_salary"),
-        ("ev_bank_payroll", "obs_payroll_credits", "obs_payroll_credits"),
-        ("ev_bureau_obligations", "obs_monthly_debt", "obs_monthly_debt"),
+        ("ev_requirements_budget", "clm_budget", "cv_budget"),
+        ("ev_registry_cost", "clm_monthly_cost", "cv_monthly_cost"),
+        ("ev_requirements_budget", "obs_budget", "obs_budget"),
+        ("ev_billing_allocations", "obs_budget_allocations", "obs_budget_allocations"),
+        ("ev_registry_cost", "obs_monthly_cost", "obs_monthly_cost"),
     }
 
 
 def test_example_conflict_contradicts_through_derivations():
     g = build_graph(example_trace())
     assert edges_of(g, EdgeType.CONTRADICTS) == {
-        # bank payroll (behind the derived obs_income_from_bank) vs the paystub figure
-        ("ev_bank_payroll", "clm_income", "cf_income"),
-        ("ev_bank_payroll", "obs_salary", "cf_income"),
-        ("ev_paystub_salary", "obs_income_from_bank", "cf_income"),
+        # bank payroll (behind the derived obs_budget_from_billing) vs the paystub figure
+        ("ev_billing_allocations", "clm_budget", "cf_budget"),
+        ("ev_billing_allocations", "obs_budget", "cf_budget"),
+        ("ev_requirements_budget", "obs_budget_from_billing", "cf_budget"),
     }
     for s, d, a in g.edges(data=True):
         if a["edge_type"] == EdgeType.CONTRADICTS:
@@ -159,15 +159,17 @@ def test_example_constrained_by():
         if v is not None  # leave out the trace's own evaluates/required_by edges
     }
     assert builder_edges == {
-        ("obs_dti", "rule_loan.max_dti", "pr_max_dti"),
-        ("obs_salary", "rule_loan.min_income", "pr_min_income"),
-        ("obs_income_from_bank", "rule_loan.min_income", "pr_min_income"),
-        ("vd_app_2026_0042", "rule_loan.max_dti", "pr_max_dti"),
-        ("vd_app_2026_0042", "rule_loan.min_income", "pr_min_income"),
-        ("vd_app_2026_0042", "rule_loan.employment_status", "pr_employment_status"),
+        ("obs_cost_share", "rule_service.max_cost_share", "pr_max_cost_share"),
+        ("obs_budget", "rule_service.min_budget", "pr_min_budget"),
+        ("obs_budget_from_billing", "rule_service.min_budget", "pr_min_budget"),
+        ("vd_dec_2026_0042", "rule_service.max_cost_share", "pr_max_cost_share"),
+        ("vd_dec_2026_0042", "rule_service.min_budget", "pr_min_budget"),
+        ("vd_dec_2026_0042", "rule_service.support_tier", "pr_support_tier"),
     }
-    assert ("pr_max_dti", "rule_loan.max_dti", None) in edges_of(g, EdgeType.CONSTRAINED_BY)
-    assert ("mi_employment_status", "rule_loan.employment_status", None) in edges_of(
+    assert ("pr_max_cost_share", "rule_service.max_cost_share", None) in edges_of(
+        g, EdgeType.CONSTRAINED_BY
+    )
+    assert ("mi_support_tier", "rule_service.support_tier", None) in edges_of(
         g, EdgeType.CONSTRAINED_BY
     )
 
@@ -207,21 +209,21 @@ def test_cross_field_conflicts_contradict_every_other_member():
 
 
 def test_weighed_conflicts_contradict_across_sides_only():
-    """Phase 4 demo, case A: the agent's DTI (from the declared debt) and the auditor's
-    DTI from the same reading are on one side; the bureau-based DTI on the other. Only
-    the bureau's evidence contradicts the agent's claim; the shared paystub does not."""
-    from demos import phase4_policy
+    """Kit case A: the agent's cost share (from the register's cost) and the auditor's share
+    from the same reading are on one side; the registry-based share on the other. Only the
+    registry's evidence contradicts the agent's claim; the shared requirements do not."""
+    from tests.kit import service
 
-    trace = phase4_policy.run()["A"].trace
-    (dti,) = (cf for cf in trace.conflicts if cf.fields == ("applicant.dti",))
-    (bureau_debt,) = next(
+    trace = service.run_policy()["A"].trace
+    (share,) = (cf for cf in trace.conflicts if cf.fields == ("service.cost_share",))
+    (registry_cost,) = next(
         o.evidence_ids
         for o in trace.observations
-        if o.field == "applicant.monthly_debt" and o.value == 2400
+        if o.field == "service.monthly_cost" and o.value == 2400
     )
     g = build_graph(trace)
-    into_claim = {(ev, via) for ev, c, via in edges_of(g, EdgeType.CONTRADICTS) if c == "clm_dti"}
-    assert into_claim == {(bureau_debt, dti.id)}
+    into_claim = {(ev, via) for ev, c, via in edges_of(g, EdgeType.CONTRADICTS) if c == "clm_share"}
+    assert into_claim == {(registry_cost, share.id)}
 
 
 def test_unresolved_conflict_edges_say_so():
@@ -256,7 +258,7 @@ def test_outcome_attaches_to_the_verdict():
     a = g.nodes[outcome.id]
     assert a["node_type"] == NodeType.OUTCOME
     assert a["owner"] == Owner.FEEDBACK
-    assert a["label"] == "loan.default_12m = True"
+    assert a["label"] == "service.rollback_90d = True"
     edge = g.edges[outcome.id, trace.verdict.id, "outcome_of"]
     assert edge["edge_type"] == EdgeType.STRUCTURAL
     attach_outcome(g, trace, outcome)  # same outcome again: no change

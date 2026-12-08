@@ -57,7 +57,7 @@ class ToolCall(Contract):
     """A tool invocation the agent *reports* having made. The auditor checks its outputs."""
 
     id: ToolCallId
-    tool: Slug = Field(description="Tool name, e.g. 'credit_bureau.pull'.")
+    tool: Slug = Field(description="Tool name, e.g. 'vendor_registry.lookup'.")
     tool_version: Version | None = None
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
     called_at: AwareDatetime
@@ -78,7 +78,7 @@ class ToolCall(Contract):
 
 class DecisionProposal(Contract):
     id: ProposalId
-    agent_id: Slug = Field(description="Which agent proposed this, e.g. 'underwriter-llm'.")
+    agent_id: Slug = Field(description="Which agent proposed this, e.g. 'coding-agent'.")
     agent_version: Version
     task: Task
     proposed_decision: Decision

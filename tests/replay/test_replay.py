@@ -11,65 +11,62 @@ from core.explain import LLMSummarizer
 from core.replay import ReplayStatus, replay, replay_only_llm, trace_store
 from core.replay.replay import MAX_DIFFERENCES, first_divergent_stage, json_differences
 from core.verification.llm import CachedLLM, InMemoryLLMCache, LLMEntailmentVerifier, MockLLM
-from core.verification.pack import PackRegistry
-from demos import phase3_verification as phase3
-from demos import phase4_policy as phase4
-from demos import phase5_confidence as phase5
-from demos.mock_agent import propose
-from demos.phase1_skeleton import build_pipeline
 from tests.engine.builders import claim, evidence, fixed_clock, proposal, rule, source, store
 from tests.engine.builders import standard_store as std
+from tests.kit import component as planted
+from tests.kit import packs, service
+from tests.kit.component import propose, seed_pipeline
 
 # ---------------------------------------------------------------- IDENTICAL
 
 
-def test_the_phase1_audit_replays_identically():
-    trace = build_pipeline().audit(propose()).trace
+def test_the_seed_audit_replays_identically():
+    trace = seed_pipeline().audit(propose()).trace
     report = replay(trace, lambda s: default_pipeline(s))
     assert report.status is ReplayStatus.IDENTICAL and report.identical
     assert report.replay_trace_id == trace.trace_id
     assert report.render() == f"replay of {trace.trace_id}: IDENTICAL"
 
 
-@pytest.mark.parametrize("name", [v.name for v in phase5.VARIANTS])
-def test_every_phase5_audit_replays_identically(name):
+@pytest.fixture(scope="module")
+def variants():
+    return service.run_confidence()
+
+
+@pytest.mark.parametrize("name", [v.name for v in service.VARIANTS])
+def test_every_confidence_variant_replays_identically(variants, name):
     """Covers all four verdict codes' inputs, priors on and off, and recorded samples."""
-    trace = phase5.run()[name].trace
-    priors = name != "no priors"
-    report = replay(trace, lambda s: phase5._pipeline(s, priors=priors))
+    trace = variants[name].trace
+    priors_on = name != "no priors"
+    report = replay(trace, lambda s: service.pipeline(s, priors_on=priors_on))
     assert report.identical, report.render()
 
 
-def test_the_phase4_audits_replay_identically():
-    for result in phase4.run().values():
-        trace = result.trace
-        pipe = lambda s: phase5._pipeline(s)  # noqa: E731 - same plugins as phase 4
-        assert replay(trace, pipe).identical
+def test_the_policy_files_replay_identically():
+    for result in service.run_policy().values():
+        assert replay(result.trace, service.pipeline).identical
 
 
-def test_samples_are_replayed_from_their_record():
-    trace = phase5.run()["unstable agent"].trace
+def test_samples_are_replayed_from_their_record(variants):
+    trace = variants["unstable agent"].trace
     assert trace.self_consistency is not None and len(trace.self_consistency.samples) == 3
-    assert replay(trace, phase5._pipeline).identical
+    assert replay(trace, service.pipeline).identical
 
 
-def _phase3_pipeline(cache):
+def _planted_pipeline(cache):
     def make(s):
         llm = replay_only_llm("mock", "mock-llm-1", cache)
         return default_pipeline(
-            s,
-            packs=PackRegistry.from_dir(phase3.PACKS),
-            free_text=LLMEntailmentVerifier(llm),
-            clock=fixed_clock,
+            s, packs=packs(), free_text=LLMEntailmentVerifier(llm), clock=fixed_clock
         )
 
     return make
 
 
 def test_an_llm_audit_replays_from_the_cache_alone():
-    result, llm = phase3.run()
+    result, llm = planted.run_planted()
     assert result.trace.component_versions.llm is not None
-    report = replay(result.trace, _phase3_pipeline(llm.cache))
+    report = replay(result.trace, _planted_pipeline(llm.cache))
     assert report.identical, report.render()
 
 
@@ -98,8 +95,8 @@ def test_an_llm_summary_replays_from_the_cache_alone():
     assert empty.status is ReplayStatus.FAILED and "LLMCacheMiss" in empty.error
 
 
-def test_the_trace_alone_is_a_sufficient_evidence_store():
-    trace = phase5.run()["conflicting file"].trace
+def test_the_trace_alone_is_a_sufficient_evidence_store(variants):
+    trace = variants["conflicting file"].trace
     s = trace_store(trace)
     case = trace.case_id
     assert all(s.get_source(x.id, case) == x for x in trace.sources)
@@ -109,17 +106,17 @@ def test_the_trace_alone_is_a_sufficient_evidence_store():
 # ---------------------------------------------------------------- not identical
 
 
-def test_a_pipeline_with_other_versions_is_refused_before_it_runs():
-    trace = phase5.run()["clean"].trace
-    report = replay(trace, lambda s: phase5._pipeline(s, priors=False))
+def test_a_pipeline_with_other_versions_is_refused_before_it_runs(variants):
+    trace = variants["clean"].trace
+    report = replay(trace, lambda s: service.pipeline(s, priors_on=False))
     assert report.status is ReplayStatus.VERSION_MISMATCH
     assert [m.split(":")[0] for m in report.version_mismatches] == ["source_priors"]
     assert "version source_priors: trace" in report.render()
 
 
 def test_a_missing_cached_answer_fails_the_replay():
-    result, _ = phase3.run()
-    report = replay(result.trace, _phase3_pipeline(InMemoryLLMCache()))
+    result, _ = planted.run_planted()
+    report = replay(result.trace, _planted_pipeline(InMemoryLLMCache()))
     assert report.status is ReplayStatus.FAILED
     assert report.error.startswith("LLMCacheMiss")
     assert "error: LLMCacheMiss" in report.render()

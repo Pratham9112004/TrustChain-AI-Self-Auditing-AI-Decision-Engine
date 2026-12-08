@@ -1,0 +1,83 @@
+# Verification pack of the test kit: selecting a hosted service within a project budget.
+#
+# Synthetic, for tests only: a field map per source type, comparison rules per field,
+# material facts, and declarative derivations. Nothing here is learned.
+
+pack: service
+task_kinds: [select_service]
+description: Service selections backed by the requirements doc, the decision register and a vendor registry API.
+
+fields:
+  project.owner:
+    type: entity
+  service.vendor:
+    type: entity
+    aliases:
+      Northwind Cloud: [Northwind, Northwind Cloud Co]
+  project.start_date: {type: date}
+  project.monthly_budget:
+    type: number
+    unit: USD
+    tolerance: {abs: 0.5}
+  project.annual_budget:
+    type: number
+    unit: USD
+    tolerance: {rel: 0.005}
+  service.monthly_cost:
+    type: number
+    unit: USD
+    tolerance: {abs: 0.5}
+  service.cost_share:
+    type: number
+    description: Share of the monthly budget the service costs (monthly cost / monthly budget).
+    tolerance: {abs: 0.005}
+  service.contract_value:
+    type: number
+    unit: USD
+    tolerance: {abs: 0.5}
+  service.purpose: {type: text}
+  registry.trust_score:
+    type: number
+  registry.has_incident:
+    type: boolean
+    material: {when: {op: eq, value: true}}
+  registry.end_of_life:
+    type: boolean
+    material: {when: {op: eq, value: true}}
+  registry.open_cves:
+    type: number
+    material: {when: {op: gt, value: 0}}
+
+sources:
+  doc.requirements:
+    text:
+      - field: project.owner
+        pattern: '^Owner:\s*(?P<value>.+?)\s*$'
+      - field: service.vendor
+        pattern: '^Vendor:\s*(?P<value>.+?)\s*$'
+      - field: project.start_date
+        pattern: '^Project start:\s*(?P<value>.+?)\s*$'
+      - field: project.monthly_budget
+        pattern: '^Monthly budget:\s*(?P<value>.+?)(?:\s+(?P<unit>[A-Z]{3}))?\s*$'
+  db.decision_register:
+    json:
+      /owner: project.owner
+      /vendor: service.vendor
+      /annual_budget: {field: project.annual_budget, unit_pointer: /currency}
+      /contract_value: {field: service.contract_value, unit_pointer: /currency}
+      /monthly_cost: {field: service.monthly_cost, unit_pointer: /currency}
+      /purpose: service.purpose
+  api.vendor_registry:
+    json:
+      /body/score: registry.trust_score
+      /body/monthly_cost: service.monthly_cost
+      /body/has_incident: registry.has_incident
+      /body/end_of_life: registry.end_of_life
+      /body/open_cves: registry.open_cves
+
+derivations:
+  cost_share_v1:
+    op: quotient
+    inputs: [service.monthly_cost, project.monthly_budget]
+    output: service.cost_share
+    round: 4

@@ -3,14 +3,13 @@
 A ``Case`` collects sources, evidence, the auditor's observations and the agent's claims
 with their verifications, then hands out the inputs the pure functions take. Each
 observation gets its own evidence item in a source of the given type, so tests can say
-"the receipt says 430.5 and the expense DB says 400" in one line each.
+"the receipt says 430.5 and the request DB says 400" in one line each.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from core.contracts import (
@@ -30,13 +29,9 @@ from core.evidence.reliability import SourceRegistry
 from core.verification.usable import UsableClaims
 
 T0 = datetime(2026, 12, 5, 9, 0, tzinfo=UTC)
-ROOT = Path(__file__).resolve().parents[2]
-POLICY_PACKS = ROOT / "plugins" / "policy_packs"
-VERIFICATION_PACKS = ROOT / "plugins" / "verification_packs"
-PRIORS = ROOT / "plugins" / "source_priors"
 HASH = "sha256:" + "0" * 64
 
-#: receipt 0.8, expense DB 0.9, approvals API 0.95; 'scan' is undeclared (default 0.5).
+#: receipt 0.8, request DB 0.9, reviews API 0.95; 'scan' is undeclared (default 0.5).
 REGISTRY = SourceRegistry.from_mapping(
     {
         "priors": {

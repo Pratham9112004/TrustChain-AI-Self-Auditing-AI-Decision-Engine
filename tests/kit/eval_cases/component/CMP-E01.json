@@ -1,0 +1,130 @@
+{
+  "case_id": "CMP-E01",
+  "domain": "component",
+  "task_kind": "adopt_component",
+  "description": "Clean case: every claim is backed by the evidence it cites.",
+  "records": [
+    {
+      "key": "quote",
+      "adapter": "text",
+      "source_type": "vendor_quote",
+      "issuer": null,
+      "text": "Example Cloud Berlin\nQuote no. Q-26639\nDate: 2026-11-28\nVendor: Example Cloud Berlin\nContact: J. Doe\nCompute, 2 nodes: 380.00 EUR\nSupport fee: 32.50 EUR\nTotal: 412.50 EUR\nBilling account ****4421\n"
+    },
+    {
+      "key": "row",
+      "adapter": "db_row",
+      "table": "component_requests",
+      "pk_columns": [
+        "request_id"
+      ],
+      "row": {
+        "request_id": "CMP-E01",
+        "owner_id": "T-1042",
+        "category": "messaging",
+        "amount": 412.5,
+        "currency": "EUR",
+        "submitted_at": "2026-11-30"
+      }
+    },
+    {
+      "key": "review",
+      "adapter": "api_response",
+      "source_type": "api.design_reviews",
+      "method": "GET",
+      "url": "https://reviews.example.com/api/v1/reviews/CMP-E01",
+      "status": 200,
+      "body": {
+        "request_id": "CMP-E01",
+        "approver": "M-0077",
+        "decision": "approved",
+        "decided_at": "2026-11-30T16:20:00Z"
+      }
+    },
+    {
+      "key": "fx",
+      "adapter": "tool_output",
+      "tool": "currency.convert",
+      "output": {
+        "from": "EUR",
+        "to": "USD",
+        "amount": 412.5,
+        "rate": 1.08,
+        "result": 445.5
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_amount",
+      "field": "quote.total",
+      "value": 412.5,
+      "unit": "EUR",
+      "cites": [
+        {
+          "record": "quote",
+          "contains": "Total:"
+        },
+        {
+          "record": "row",
+          "pointer": "/amount"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_rate",
+      "field": "quote.fx_rate_eur_usd",
+      "value": 1.08,
+      "cites": [
+        {
+          "record": "fx",
+          "pointer": "/rate"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_usd",
+      "field": "quote.total_usd",
+      "value": 445.5,
+      "unit": "USD",
+      "derived_from": [
+        "clm_amount",
+        "clm_rate"
+      ],
+      "derivation": "fx_convert_v1",
+      "gold": "supported",
+      "category": "derived_correct"
+    },
+    {
+      "id": "clm_approved",
+      "field": "review.approved",
+      "value": true,
+      "cites": [
+        {
+          "record": "review",
+          "pointer": "/body/decision"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_date",
+      "field": "quote.date",
+      "value": "2026-11-28",
+      "cites": [
+        {
+          "record": "quote",
+          "contains": "Date:"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    }
+  ],
+  "gold_omissions": []
+}

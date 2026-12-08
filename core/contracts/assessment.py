@@ -14,7 +14,7 @@ class Prediction(Contract):
     """The auditor's own forecast of the case outcome. ``Outcome`` is compared against it."""
 
     id: PredictionId
-    target: FieldPath = Field(description="What is predicted, e.g. 'loan.default_12m'.")
+    target: FieldPath = Field(description="What is predicted, e.g. 'service.rollback_90d'.")
     probability: Probability
     model_name: Slug
     model_version: Version

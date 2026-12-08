@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://trustchain.local/schemas/OutcomeReport.json",
   "additionalProperties": false,
-  "description": "``POST /outcome``: an outcome in a domain's own terms, read by a named adapter.",
+  "description": "An outcome in the reporter's own terms, read by a named outcome adapter.",
   "properties": {
     "trace_id": {
       "pattern": "^trc_[a-z0-9][a-z0-9_.-]{0,63}$",

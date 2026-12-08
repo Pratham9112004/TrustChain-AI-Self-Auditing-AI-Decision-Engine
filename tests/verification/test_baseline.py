@@ -17,10 +17,13 @@ def check(value: str, *contents: str):
 
 
 def test_word_overlap_supports_and_quotes_the_best_line():
-    r = check("Team offsite in Hamburg", "Receipt\n\nPurpose: Quarterly team offsite, Hamburg\n")
+    r = check(
+        "Message queue for the order service",
+        "Quote\n\nPurpose: Managed message queue for the order service\n",
+    )
     assert r.status is VerificationStatus.SUPPORTED
     (q,) = r.citations
-    assert q.quote == "Purpose: Quarterly team offsite, Hamburg"
+    assert q.quote == "Purpose: Managed message queue for the order service"
     assert "100% word overlap" in r.explanation
 
 
@@ -33,7 +36,7 @@ def test_a_negated_line_contradicts():
 
 
 def test_too_little_overlap_abstains():
-    r = check("Client dinner in Munich", "Purpose: Quarterly team offsite, Hamburg")
+    r = check("Client dinner in Munich", "Purpose: Managed message queue for the order service")
     assert (r.status, r.reason) == (
         VerificationStatus.UNSUPPORTED,
         UnsupportedReason.CITATION_SILENT,

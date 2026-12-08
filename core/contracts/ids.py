@@ -18,7 +18,7 @@ Who assigns which IDs:
 
 Inside one trace every node ID is unique, so the globally unique reference to a node is
 ``(trace_id, node_id)``. The contracts only check the *shape* of an ID; hand-written
-fixtures may use readable bodies such as ``ev_paystub_salary``.
+fixtures may use readable bodies such as ``ev_requirements_budget``.
 """
 
 from __future__ import annotations

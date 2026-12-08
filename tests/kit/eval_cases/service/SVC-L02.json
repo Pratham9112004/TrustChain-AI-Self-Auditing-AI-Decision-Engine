@@ -1,0 +1,87 @@
+{
+  "case_id": "SVC-L02",
+  "domain": "service",
+  "task_kind": "select_service",
+  "description": "Contradictions: inflated budget, earlier start date, higher trust score, a different vendor.",
+  "records": [
+    {
+      "key": "requirements",
+      "adapter": "text",
+      "source_type": "doc.requirements",
+      "issuer": "Fabrikam Cloud",
+      "text": "REQUIREMENTS\nOwner: Sam Lee\nVendor: Fabrikam Cloud\nProject start: 2023-06-01\nReview period: 2026-10-01 to 2026-10-31\nMonthly budget: 5,100.00 USD\nTotal budget: see register\n"
+    },
+    {
+      "key": "registry",
+      "adapter": "api_response",
+      "source_type": "api.vendor_registry",
+      "method": "GET",
+      "url": "https://registry.example.com/v2/vendors/SVC-L02",
+      "status": 200,
+      "body": {
+        "subject": "SVC-L02",
+        "score": 640,
+        "monthly_cost": 900,
+        "has_incident": false,
+        "end_of_life": false,
+        "open_cves": 0
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_budget",
+      "field": "project.monthly_budget",
+      "value": 5800.0,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "requirements",
+          "contains": "Monthly budget"
+        }
+      ],
+      "gold": "contradicted",
+      "category": "contradiction_value"
+    },
+    {
+      "id": "clm_start",
+      "field": "project.start_date",
+      "value": "2021-06-01",
+      "cites": [
+        {
+          "record": "requirements",
+          "contains": "Project start:"
+        }
+      ],
+      "gold": "contradicted",
+      "category": "contradiction_date"
+    },
+    {
+      "id": "clm_trust",
+      "field": "registry.trust_score",
+      "value": 690,
+      "cites": [
+        {
+          "record": "registry",
+          "pointer": "/body/score"
+        }
+      ],
+      "gold": "contradicted",
+      "category": "contradiction_value"
+    },
+    {
+      "id": "clm_vendor",
+      "field": "service.vendor",
+      "value": "Contoso Hosting",
+      "cites": [
+        {
+          "record": "requirements",
+          "contains": "Vendor:"
+        }
+      ],
+      "gold": "contradicted",
+      "category": "contradiction_entity"
+    }
+  ],
+  "gold_omissions": []
+}

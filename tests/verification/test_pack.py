@@ -19,9 +19,9 @@ from core.verification.pack import (
     VerificationPack,
     condition_holds,
 )
-from tests.verification.builders import EXPENSE, PACK_DIR, PACKS
+from tests.verification.builders import COMPONENT, PACK_DIR, PACKS
 
-SHIPPED = ["code_review", "expense", "loan", "refund", "support_qa"]
+KIT = ["component", "service"]
 
 MINIMAL = {
     "pack": "mini",
@@ -48,10 +48,10 @@ def mini(**changes) -> dict:
     return data
 
 
-def test_the_shipped_packs_load():
-    assert [p.pack for p in PACKS.packs] == SHIPPED
-    assert PACKS.for_task("expense_reimbursement") is EXPENSE
-    assert PACKS.for_task("loan_underwriting").pack == "loan"
+def test_the_kit_packs_load():
+    assert [p.pack for p in PACKS.packs] == KIT
+    assert PACKS.for_task("adopt_component") is COMPONENT
+    assert PACKS.for_task("select_service").pack == "service"
 
 
 def test_short_form_json_rules_expand():
@@ -63,13 +63,15 @@ def test_short_form_json_rules_expand():
 
 
 def test_source_types_for_a_field_come_from_the_field_map():
-    loan = PACKS.for_task("loan_underwriting")
-    assert loan.source_types_for("applicant.monthly_debt") == (
-        "api.credit_bureau",
-        "db.loan_applications",
+    service = PACKS.for_task("select_service")
+    assert service.source_types_for("service.monthly_cost") == (
+        "api.vendor_registry",
+        "db.decision_register",
     )
-    assert loan.source_types_for("applicant.monthly_income") == ("paystub",)  # a text rule
-    assert loan.source_types_for("applicant.dti") == ()  # derived, read from nowhere
+    assert service.source_types_for("project.monthly_budget") == (
+        "doc.requirements",
+    )  # a text rule
+    assert service.source_types_for("service.cost_share") == ()  # derived, read from nowhere
 
 
 def test_version_is_a_content_hash():
@@ -222,7 +224,7 @@ def test_registry_rejects_two_packs_for_one_task_kind():
 
 
 def test_registry_from_dir_reads_every_yaml():
-    assert [p.pack for p in PackRegistry.from_dir(PACK_DIR).packs] == SHIPPED
+    assert [p.pack for p in PackRegistry.from_dir(PACK_DIR).packs] == KIT
 
 
 @pytest.mark.parametrize(

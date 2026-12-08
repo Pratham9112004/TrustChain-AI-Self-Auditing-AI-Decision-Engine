@@ -1,0 +1,75 @@
+{
+  "case_id": "SVC-L07",
+  "domain": "service",
+  "task_kind": "select_service",
+  "description": "Free text from a vendor letter: a contradiction, a fabricated number, a paraphrase.",
+  "records": [
+    {
+      "key": "letter",
+      "adapter": "text",
+      "source_type": "vendor_letter",
+      "issuer": null,
+      "text": "To whom it may concern,\nTomás Ruiz's team has run on a dedicated plan with Contoso Hosting since March 2021.\nPlatform Office, Contoso Hosting\n"
+    },
+    {
+      "key": "app",
+      "adapter": "db_row",
+      "table": "decision_register",
+      "pk_columns": [
+        "decision_id"
+      ],
+      "row": {
+        "decision_id": "SVC-L07",
+        "owner": "Tomás Ruiz",
+        "vendor": "Contoso Hosting",
+        "annual_budget": 61000,
+        "currency": "USD",
+        "contract_value": 12000,
+        "purpose": "Consolidate two message brokers"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_plan",
+      "field": "service.plan",
+      "value": "shared-plan",
+      "cites": [
+        {
+          "record": "letter",
+          "contains": "dedicated plan"
+        }
+      ],
+      "gold": "contradicted",
+      "category": "free_text_contradicted"
+    },
+    {
+      "id": "clm_discount",
+      "field": "service.discount",
+      "value": 5000,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "letter",
+          "contains": "dedicated plan"
+        }
+      ],
+      "gold": "unsupported",
+      "category": "fabricated_silent_citation"
+    },
+    {
+      "id": "clm_purpose",
+      "field": "service.purpose",
+      "value": "Broker consolidation",
+      "cites": [
+        {
+          "record": "app",
+          "pointer": "/purpose"
+        }
+      ],
+      "gold": "supported",
+      "category": "free_text_supported"
+    }
+  ],
+  "gold_omissions": []
+}

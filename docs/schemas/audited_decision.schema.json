@@ -648,7 +648,7 @@
           "type": "string"
         },
         "policy_pack": {
-          "description": "Policy pack id@version, e.g. 'loan_basic@1.0.0'.",
+          "description": "Policy pack id@version, e.g. 'service_basic@1.0.0'.",
           "pattern": "^\\S{1,64}$",
           "title": "Policy Pack",
           "type": "string"
@@ -1137,7 +1137,7 @@
           "type": "string"
         },
         "agent_id": {
-          "description": "Which agent proposed this, e.g. 'underwriter-llm'.",
+          "description": "Which agent proposed this, e.g. 'coding-agent'.",
           "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
           "title": "Agent Id",
           "type": "string"
@@ -1748,7 +1748,7 @@
           "type": "string"
         },
         "target": {
-          "description": "What is predicted, e.g. 'loan.default_12m'.",
+          "description": "What is predicted, e.g. 'service.rollback_90d'.",
           "maxLength": 128,
           "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
           "title": "Target",
@@ -2046,7 +2046,7 @@
           "type": "string"
         },
         "source_type": {
-          "description": "Domain-defined kind, e.g. 'paystub', 'credit_report'.",
+          "description": "Domain-defined kind, e.g. 'doc.requirements', 'tool.benchmark'.",
           "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
           "title": "Source Type",
           "type": "string"
@@ -2388,7 +2388,7 @@
           "type": "string"
         },
         "tool": {
-          "description": "Tool name, e.g. 'credit_bureau.pull'.",
+          "description": "Tool name, e.g. 'vendor_registry.lookup'.",
           "pattern": "^[a-z][a-z0-9_.:-]{0,63}$",
           "title": "Tool",
           "type": "string"

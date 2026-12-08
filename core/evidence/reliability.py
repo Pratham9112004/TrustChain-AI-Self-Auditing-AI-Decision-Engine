@@ -1,10 +1,10 @@
 """SourceRegistry: one Beta reliability prior per source type (ADR-016).
 
-Priors are data, declared per domain in YAML (``plugins/source_priors/*.yaml``)::
+Priors are data, declared in YAML (``<plugins>/source_priors/*.yaml``)::
 
     default: {alpha: 1, beta: 1}        # optional; Beta(1, 1) = "no idea"
     priors:
-      receipt: {alpha: 8, beta: 2, note: "Why we believe this."}
+      vendor_quote: {alpha: 8, beta: 2, note: "Why we believe this."}
 
 A source type with no entry falls back to the default, and the lookup says so, so a
 missing prior is never mistaken for a considered one. The registry is versioned by

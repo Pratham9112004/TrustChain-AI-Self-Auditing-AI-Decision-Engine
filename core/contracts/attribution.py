@@ -7,7 +7,7 @@ wrong proposal from the agent, even one the auditor caught (the **proposal** con
 The explanation is a cooperative game, recorded in full:
 
 - each **player** is one intervention on the audit's inputs ("correct what source *s*
-  said about the debt", "supply the missing field", "tighten rule *r*", "gate on the
+  said about the cost", "supply the missing field", "tighten rule *r*", "gate on the
   calibrated probability", "replace the agent's decision by the reference decision");
 - each **coalition** is one counterfactual replay with a set of those interventions
   applied, and its **value** is the regret (verdict concern) or the wrongness (proposal

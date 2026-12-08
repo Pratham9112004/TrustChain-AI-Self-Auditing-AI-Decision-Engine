@@ -14,13 +14,13 @@ from core.verification.observe import (
     read_observations,
 )
 from core.verification.pack import VerificationPack
-from tests.verification.builders import EXPENSE, RECORDS, audit, case, clm, total, with_receipt
+from tests.verification.builders import COMPONENT, RECORDS, audit, case, clm, total, with_quote
 
 
 def _reader(c):
     evidence = c.store.list_evidence(c.case_id)
     sources = {c.store.get_source(e.provenance.source_id, c.case_id) for e in evidence}
-    return FieldMapReader(EXPENSE, sources, evidence), evidence
+    return FieldMapReader(COMPONENT, sources, evidence), evidence
 
 
 def _observed(c):
@@ -31,28 +31,28 @@ def _observed(c):
 def test_the_field_map_reads_every_mapped_value_with_its_unit():
     found = _observed(case())
     assert {
-        ("expense.amount", 412.5, "EUR"),  # receipt text line
-        ("expense.city_tax", 32.5, "EUR"),
-        ("expense.date", "2026-11-28", None),
-        ("expense.merchant", "Example Hotel Berlin", None),
-        ("expense.category", "lodging", None),  # db row
-        ("expense.employee_id", "E-1042", None),
-        ("expense.currency", "EUR", None),
-        ("expense.manager_approved", True, None),  # api response
-        ("expense.fx_rate_eur_usd", 1.08, None),  # tool output
-        ("expense.amount_usd", 445.5, "USD"),  # unit from the sibling /to leaf
+        ("quote.total", 412.5, "EUR"),  # quote text line
+        ("quote.support_fee", 32.5, "EUR"),
+        ("quote.date", "2026-11-28", None),
+        ("quote.vendor", "Example Cloud Berlin", None),
+        ("component.category", "messaging", None),  # db row
+        ("component.owner_id", "T-1042", None),
+        ("quote.currency", "EUR", None),
+        ("review.approved", True, None),  # api response
+        ("quote.fx_rate_eur_usd", 1.08, None),  # tool output
+        ("quote.total_usd", 445.5, "USD"),  # unit from the sibling /to leaf
     } <= found
-    assert sum(f == "expense.amount" for f, _, _ in found) == 1  # 412.5 EUR, from both
+    assert sum(f == "quote.total" for f, _, _ in found) == 1  # 412.5 EUR, from both
 
 
 def test_unmapped_and_unreadable_excerpts_give_no_observation():
-    c = case(records=with_receipt("Total: 1.234,50 EUR\nThank you!\n"))
+    c = case(records=with_quote("Total: 1.234,50 EUR\nThank you!\n"))
     reader, evidence = _reader(c)
     by_content = {e.content: e for e in evidence}
     assert reader.read(by_content["Thank you!"]) is None  # no rule covers it
     (reading,) = reader.read(by_content["Total: 1.234,50 EUR"])
     assert (reading.raw, reading.value, reading.unit) == ("1.234,50", None, "EUR")
-    assert not any(f == "expense.amount" and u == "EUR" and v != 412.5 for f, v, u in _observed(c))
+    assert not any(f == "quote.total" and u == "EUR" and v != 412.5 for f, v, u in _observed(c))
 
 
 def test_a_source_type_with_no_map_is_not_read():
@@ -161,25 +161,25 @@ def test_observations_by_evidence():
 
 
 def test_the_observe_stage_reads_the_whole_case_file_and_records_the_pack():
-    t = audit(case(clm("clm_amount", "expense.amount", 412.5, total()))).trace
+    t = audit(case(clm("clm_amount", "quote.total", 412.5, total()))).trace
     step = next(s for s in t.steps if s.kind is StepKind.OBSERVE)
     assert step.summary.startswith("Read ")
-    assert f"with pack {EXPENSE.version}; derived 1." in step.summary  # fx_convert_v1
+    assert f"with pack {COMPONENT.version}; derived 1." in step.summary  # fx_convert_v1
     # the agent cited one excerpt, but the auditor observed the whole case file
-    assert {o.field for o in t.observations} >= {"expense.manager_approved", "expense.amount_usd"}
+    assert {o.field for o in t.observations} >= {"review.approved", "quote.total_usd"}
     cited = {e for c in t.proposal.claims for e in c.evidence_ids}
     assert len(cited) == 1 and len(t.evidence) > 1
 
 
 def test_the_observe_stage_notes_what_it_could_not_derive():
     no_fx = [r for r in RECORDS if r["key"] != "fx"]
-    t = audit(case(clm("clm_amount", "expense.amount", 412.5, total()), records=no_fx)).trace
+    t = audit(case(clm("clm_amount", "quote.total", 412.5, total()), records=no_fx)).trace
     step = next(s for s in t.steps if s.kind is StepKind.OBSERVE)
-    assert "Not derived: fx_convert_v1: expense.fx_rate_eur_usd is not observed." in step.summary
+    assert "Not derived: fx_convert_v1: quote.fx_rate_eur_usd is not observed." in step.summary
 
 
 def test_without_a_pack_the_observer_reads_nothing():
-    t = audit(case(clm("clm_amount", "expense.amount", 412.5, total())), packs=None).trace
+    t = audit(case(clm("clm_amount", "quote.total", 412.5, total())), packs=None).trace
     step = next(s for s in t.steps if s.kind is StepKind.OBSERVE)
     assert t.observations == ()
     assert "No verification pack" in step.summary
@@ -189,4 +189,4 @@ def test_a_missing_unit_leaf_leaves_the_unit_unknown():
     records = deepcopy(RECORDS)
     del records[1]["row"]["currency"]
     found = _observed(case(records=records))
-    assert ("expense.amount", 412.5, None) in found  # the row no longer says EUR
+    assert ("quote.total", 412.5, None) in found  # the row no longer says EUR

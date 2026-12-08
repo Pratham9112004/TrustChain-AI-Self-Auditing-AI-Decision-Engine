@@ -78,8 +78,8 @@ def test_agent_rationale_citing_own_nodes_must_resolve(proposal):
 
 def test_agent_may_cite_store_records_and_rules_without_resolution(proposal):
     proposal["rationale"] = {
-        "text": "per [ev_elsewhere] and [rule_loan.max_dti] and [src_x]",
-        "cited_ids": ["ev_elsewhere", "rule_loan.max_dti", "src_x"],
+        "text": "per [ev_elsewhere] and [rule_service.max_cost_share] and [src_x]",
+        "cited_ids": ["ev_elsewhere", "rule_service.max_cost_share", "src_x"],
     }
     DecisionProposal.model_validate(proposal)  # resolution is the auditor's job
 
@@ -114,5 +114,5 @@ def test_failed_tool_call_cannot_have_outputs():
 
 
 def test_task_kind_selects_the_plugin(proposal):
-    proposal["task"]["kind"] = "Loan Underwriting"
+    proposal["task"]["kind"] = "Select Service"
     _invalid(proposal, "task.kind")

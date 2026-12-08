@@ -19,12 +19,12 @@ from tests.graph.builders import GHOST, conflict_trace, example_outcome, example
 
 def test_render_graph_groups_nodes_and_edges():
     text = render_graph(build_graph(example_trace(), [example_outcome()]), structural=True)
-    assert text.startswith("Evidence graph of trc_app_2026_0042_a1")
+    assert text.startswith("Evidence graph of trc_dec_2026_0042_a1")
     for header in ("[evidence]", "[claim]", "[policy]", "[verdict]", "[outcome]", "[step]"):
         assert header in text
-    assert "ev_employer_letter" in text and "[UNRESOLVED]" in text
-    assert "ev_bank_payroll --contradicts--> clm_income  (via cf_income)" in text
-    assert "step_09_decide --step_output--> vd_app_2026_0042" in text
+    assert "ev_vendor_sla_letter" in text and "[UNRESOLVED]" in text
+    assert "ev_billing_allocations --contradicts--> clm_budget  (via cf_budget)" in text
+    assert "step_09_decide --step_output--> vd_dec_2026_0042" in text
     assert text.index("1. resolve_references") < text.index("9. decide")
     text.encode("ascii")  # the example's data is ASCII, so the whole rendering is
 
@@ -56,7 +56,7 @@ def test_render_lineage():
 
 
 def test_render_lineage_of_an_observation_without_raw():
-    text = render_lineage(lineage(build_graph(example_trace()), "obs_salary"))
+    text = render_lineage(lineage(build_graph(example_trace()), "obs_budget"))
     assert "[auditor claim]" in text
     assert "RAW_NOT_IN_STORE" in text
     assert "no span" in text
@@ -64,19 +64,19 @@ def test_render_lineage_of_an_observation_without_raw():
 
 def test_render_for_against():
     g = build_graph(example_trace())
-    text = render_for_against(evidence_for_against(g, "clm_income"))
+    text = render_for_against(evidence_for_against(g, "clm_budget"))
     assert "for: 1" in text and "against: 1" in text
-    assert "ev_bank_payroll via cf_income (conflict UNRESOLVED)" in text
+    assert "ev_billing_allocations via cf_budget (conflict UNRESOLVED)" in text
     resolved = render_for_against(evidence_for_against(build_graph(conflict_trace()), "clm_x"))
     assert "(conflict resolved)" in resolved
-    ghost = render_for_against(evidence_for_against(g, "clm_employment"))
-    assert "ev_employer_letter: NOT FOUND" in ghost
+    ghost = render_for_against(evidence_for_against(g, "clm_support_tier"))
+    assert "ev_vendor_sla_letter: NOT FOUND" in ghost
 
 
 def test_node_link_json_is_complete_and_sorted():
     g = build_graph(example_trace())
     data = json.loads(to_node_link_json(g))
-    assert data["graph"]["trace_id"] == "trc_app_2026_0042_a1"
+    assert data["graph"]["trace_id"] == "trc_dec_2026_0042_a1"
     assert len(data["nodes"]) == g.number_of_nodes()
     assert len(data["edges"]) == g.number_of_edges()
     assert [n["id"] for n in data["nodes"]] == sorted(n["id"] for n in data["nodes"])

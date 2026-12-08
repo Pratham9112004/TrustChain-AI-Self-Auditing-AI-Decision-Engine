@@ -1,13 +1,13 @@
-"""Outcome adapters: how a domain reports what actually happened (ADR-037).
+"""Outcome adapters: how a deployment reports what actually happened (ADR-037).
 
 The core knows nothing about what an outcome *means*. An adapter (in ``plugins/``)
-reads a domain payload into an ``Outcome`` and judges whether the proposed decision
+reads a payload into an ``Outcome`` and judges whether the proposed decision
 turned out right. It returns None when the decision cannot be judged (an escalation
 hands the case to a person, so "was escalating correct?" is not an outcome of the case).
 
-In most domains a decision's correctness follows from the decision alone (approving a
-loan that defaults is wrong whatever the proposal said). Where it depends on what the
-proposal *says* (an answer sent to a customer is right only if its content is), the
+Usually a decision's correctness follows from the decision alone (adopting a service
+that had to be rolled back is wrong whatever the proposal said). Where it depends on
+what the proposal *says* (an answer sent to a user is right only if its content is), the
 adapter also implements ``ContentJudge.judge_proposal``; error attribution then judges
 counterfactual proposals (a re-run agent's, a reference agent's) by their content.
 """

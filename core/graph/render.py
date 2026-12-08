@@ -1,5 +1,5 @@
 """Plain-text rendering of the evidence graph and of claim lineage (ASCII only, so it
-prints on any console), plus a node-link JSON export for the future frontend."""
+prints on any console), plus a node-link JSON export for other tools."""
 
 from __future__ import annotations
 

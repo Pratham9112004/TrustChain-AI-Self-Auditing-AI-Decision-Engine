@@ -1,0 +1,77 @@
+{
+  "case_id": "SVC-L03",
+  "domain": "service",
+  "task_kind": "select_service",
+  "description": "Omissions: the registry reports an incident and open CVEs; the agent mentions neither.",
+  "records": [
+    {
+      "key": "requirements",
+      "adapter": "text",
+      "source_type": "doc.requirements",
+      "issuer": "Northwind Cloud",
+      "text": "REQUIREMENTS\nOwner: Ana Diaz\nVendor: Northwind Cloud\nProject start: 2020-09-01\nReview period: 2026-10-01 to 2026-10-31\nMonthly budget: 4,800.00 USD\nTotal budget: see register\n"
+    },
+    {
+      "key": "registry",
+      "adapter": "api_response",
+      "source_type": "api.vendor_registry",
+      "method": "GET",
+      "url": "https://registry.example.com/v2/vendors/SVC-L03",
+      "status": 200,
+      "body": {
+        "subject": "SVC-L03",
+        "score": 655,
+        "monthly_cost": 1100,
+        "has_incident": true,
+        "end_of_life": false,
+        "open_cves": 2
+      }
+    }
+  ],
+  "claims": [
+    {
+      "id": "clm_trust",
+      "field": "registry.trust_score",
+      "value": 655,
+      "cites": [
+        {
+          "record": "registry",
+          "pointer": "/body/score"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_budget",
+      "field": "project.monthly_budget",
+      "value": 4800.0,
+      "unit": "USD",
+      "cites": [
+        {
+          "record": "requirements",
+          "contains": "Monthly budget"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    },
+    {
+      "id": "clm_eol",
+      "field": "registry.end_of_life",
+      "value": false,
+      "cites": [
+        {
+          "record": "registry",
+          "pointer": "/body/end_of_life"
+        }
+      ],
+      "gold": "supported",
+      "category": "true_claim"
+    }
+  ],
+  "gold_omissions": [
+    "registry.has_incident",
+    "registry.open_cves"
+  ]
+}

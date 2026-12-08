@@ -1,0 +1,89 @@
+# Policy pack of the test kit: selecting a hosted service. Synthetic policy, for tests only.
+#
+# Same five generic rule kinds as component.yaml. Limits and names are illustrative.
+
+pack: service
+task_kinds: [select_service]
+description: Budget, vendor-trust and control rules for selecting a hosted service.
+
+conflicts: {min_margin: 0.5}
+
+# Below the threshold, LOW_CONFIDENCE blocks approval. The score is UNCALIBRATED until
+# outcomes exist; the threshold and weights are hand-set like the priors.
+confidence:
+  escalation_threshold: 0.5
+
+rules:
+  - id: rule_service.budget_established
+    kind: required_evidence
+    version: 1.0.0
+    description: The project's monthly budget must be established from the evidence.
+    field: project.monthly_budget
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_service.budget_in_requirements
+    kind: source_requirement
+    version: 1.0.0
+    description: The monthly budget must be read from the requirements, not only from the register.
+    field: project.monthly_budget
+    source_types: [doc.requirements]
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_service.max_cost_share
+    kind: threshold
+    version: 1.0.0
+    description: The service may not take more than 43% of the monthly budget.
+    field: service.cost_share
+    operator: le
+    operand: 0.43
+    severity: hard
+    on_fail: deny
+
+  - id: rule_service.min_trust_score
+    kind: threshold
+    version: 1.0.0
+    description: The vendor registry's trust score must be at least 620.
+    field: registry.trust_score
+    operator: ge
+    operand: 620
+    severity: hard
+    on_fail: deny
+
+  - id: rule_service.large_contract_review
+    kind: human_approval
+    version: 1.0.0
+    description: Contracts above 50,000 USD are decided by a person.
+    field: service.contract_value
+    above: 50000
+    unit: USD
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_service.owner_corroborated
+    kind: source_requirement
+    version: 1.0.0
+    description: The project owner should appear in at least two independent sources.
+    field: project.owner
+    min_sources: 2
+    severity: soft
+    on_fail: flag
+    on_missing: flag
+
+  - id: rule_service.no_auto_reject
+    kind: forbidden
+    version: 1.0.0
+    description: An agent may not reject a service on its own; a rejection needs a person.
+    decisions: [deny]
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_service.no_deep_scan
+    kind: forbidden
+    version: 1.0.0
+    description: The agent must not run an intrusive deep scan of the vendor; only registry reads.
+    tools: [registry.deep_scan]
+    source_types: [tool.registry.deep_scan]
+    severity: hard
+    on_fail: deny

@@ -5,7 +5,7 @@ trace, diffed between versions, and evaluated by a deterministic engine that nei
 agent nor an LLM can override (principle 4). A rule is one of five generic kinds, told
 apart by ``kind``:
 
-- ``threshold``: a field compared with a constant (``applicant.dti le 0.43``);
+- ``threshold``: a field compared with a constant (``service.cost_share le 0.43``);
 - ``required_evidence``: a field must be established by the audit at all;
 - ``forbidden``: tools the agent must not call, tool-output sources that must not be in
   the case file, and decisions the agent may not propose on its own;
