@@ -5,6 +5,7 @@ decision or a risky action; TrustChain checks it against the evidence before it 
 effect, and you get the verdict together with the full audit.
 
 [![CI](https://github.com/Pratham9112004/trustchain/actions/workflows/ci.yml/badge.svg)](https://github.com/Pratham9112004/trustchain/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![MCP server](https://img.shields.io/badge/MCP-server-purple)
 ![Claude Code plug-in](https://img.shields.io/badge/Claude%20Code-plug--in-orange)
@@ -431,3 +432,7 @@ tests/      tests per package, scenarios, and the synthetic test kit (tests/kit/
 
 Version 0.1.0, an early release. Bug reports and ideas are welcome in
 [issues](https://github.com/Pratham9112004/trustchain/issues).
+
+## License
+
+[MIT](LICENSE)
