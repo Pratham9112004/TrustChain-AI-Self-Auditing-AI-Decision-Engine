@@ -1,69 +1,102 @@
-# TrustChain AI: an independent audit layer for AI agent decisions
+# TrustChain
 
-An AI agent's decision should come with more than "done". In TrustChain the agent
-**proposes** a decision, an **independent auditor** checks it against the evidence before
-it takes effect, and the user gets the decision together with a machine-readable audit
-trail built while the verdict was computed:
+**An independent audit layer for AI agent decisions.** Your coding agent proposes a
+decision or a risky action; TrustChain checks it against the evidence before it takes
+effect, and you get the verdict together with the full audit.
+
+[![CI](https://github.com/Pratham9112004/trustchain/actions/workflows/ci.yml/badge.svg)](https://github.com/Pratham9112004/trustchain/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+![MCP server](https://img.shields.io/badge/MCP-server-purple)
+![Claude Code plug-in](https://img.shields.io/badge/Claude%20Code-plug--in-orange)
+
+AI agents make decisions that shape your project, such as a new dependency, a database
+choice or a schema migration. They also run commands that are hard to undo: `rm -rf`,
+`git push --force`, a secret written into a file. Usually all you see afterwards is
+"done". TrustChain sits between the agent and the effect:
+
+- The agent **submits** its important decisions (architecture, technical, project) and
+  risky actions to an MCP server.
+- An **independent auditor** re-reads every source the agent cites, applies
+  deterministic policy rules, looks for conflicting evidence and missing information,
+  and computes a verdict. The agent never grades itself. An optional LLM reviewer can
+  make a verdict stricter but never approve anything.
+- **You** get a readable audit record for every decision. A person, never the agent,
+  approves or rejects anything that needs one.
+
+It works with any MCP-capable agent (Claude Code, Cursor, VS Code Copilot, Claude
+Desktop). In Claude Code it also installs as a plug-in whose hooks work without the
+agent's cooperation: risky tool calls are gated before they run, and decisions the
+agent made without submitting them are caught at the end of its turn.
+
+| Verdict | What happens |
+|---|---|
+| `ALLOW` | approved automatically (the only verdict that is) |
+| `ALLOW_WITH_WARNINGS` | a person approves or rejects, with the warnings in front of them |
+| `ESCALATE_TO_HUMAN` | a person must decide |
+| `BLOCK` | rejected; the agent gets concrete corrections to fix and resubmit |
+
+## What an audit looks like
+
+The agent claims the README says the service must run on a Kubernetes cluster.
+TrustChain re-reads `README.md`, finds no such text and blocks the decision (output
+trimmed):
+
+```
+TrustChain audit trc_d91f4d5c36b84b1e: Use SQLite for the ledger
+BLOCK: blocked; fix the corrections and resubmit. Status blocked.
+
+Findings:
+- must_fix: Fix or drop the claims code proved false, then resubmit: claim clm_1q1
+  (cited.quote = 'The service must run on a Kubernetes cluster.', citing
+  ev_f16b99ad646652d0 (README.md line=3)) quotes text the source does not contain.
+- should_fix: The audit's confidence (0.00) is below the threshold (0.50). ...
+
+Full audit: .trustchain/audits/shared/trc_d91f4d5c36b84b1e.md
+```
+
+A risky command goes to a person instead:
+
+```
+TrustChain audit trc_18a0cf2f0a1d2d35: Run rm -rf build/
+ESCALATE_TO_HUMAN: escalated; a person must decide. Status pending.
+- should_fix: A person must approve this action first: A recursive or forced delete is
+  approved by a person.
+```
+
+Every audit, whatever its verdict, is saved as a readable `.md` and a machine-readable
+`.json` trace under `.trustchain/audits/` and listed in `INDEX.md`. A hash-chained log,
+which `trustchain verify` checks, covers all of them. The trace follows the decision end
+to end:
 
 **evidence used → provenance → reasoning path → uncertainty → conflicting evidence → policy constraints → verdict → outcome**
 
-The verdict says whether the proposed action may run: `ALLOW`, `ALLOW_WITH_WARNINGS`,
-`ESCALATE_TO_HUMAN` or `BLOCK` (only an action that violates a hard rule is blocked).
-Every verdict carries a plain-language summary whose sentences cite the trace, checked
-by code. The core knows no kind of decision; packs of rules and field maps are data
-supplied by the deployment.
+## Install
 
-**Status: Phase 12.** TrustChain is a plug-in that any MCP-capable agent can carry
-(Claude Code, Cursor, VS Code, Claude Desktop). The agent submits its important
-decisions (architecture, technical, project) and risky actions to the `trustchain-mcp`
-server; the auditor re-reads what the agent cites, applies a built-in decision pack plus
-the project's own `.trustchain/policy.yaml`, and answers with a verdict, a readable
-audit record and, for a blocked decision, concrete corrections. A person approves or
-rejects a held decision through the client's own prompt (MCP elicitation) or the
-`trustchain approve|reject` command; the agent cannot answer for them.
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/) on your PATH.
+TrustChain runs on Python 3.11 or later, which uv downloads if you don't have it.
 
-In Claude Code, TrustChain also installs as a plug-in with hooks that don't depend on
-the agent's cooperation: risky tool calls are gated before they run, the output of the
-commands the agent runs is captured as evidence the agent did not write, and decisions
-the agent made without submitting them are caught at the end of its turn. A person's
-outcome reports (`trustchain outcome`) feed the learning loop and error attribution.
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DECISIONS.md](docs/DECISIONS.md).
+### Claude Code
 
-## Deliverables
-
-| # | Deliverable | Status |
-|---|-------------|--------|
-| 1 | Decision engine (ALLOW / ALLOW_WITH_WARNINGS / ESCALATE_TO_HUMAN / BLOCK) | ✅ A pipeline of ten stages, eleven with the reviewer (`core/engine`). Claim verification (`core/verification`): every claim SUPPORTED / CONTRADICTED / UNSUPPORTED with a coded reason, layer and method; quotes the agent cites are re-read from the file by code, and self-reported sources (web pages, pasted command output, user statements) never support a claim alone; command output the Claude Code hook captured is independent evidence, unless the command could print text the agent wrote into it (`echo`, heredocs, inline code). Policy packs with seven generic rule kinds, including `action` rules that match the tool call itself (`rm -rf`, force-push, secrets in writes) and `claim_integrity` rules that block a claim code proves false. A built-in decision pack (`plugins/decision_pack`) with per-project overrides. An optional, severity-tiered LLM reviewer that can escalate but never approve or clear a blocker. Corrections for held and blocked decisions computed from findings (`core/corrections`). Measured on 47 hand-labelled decisions (`make eval-decisions`) and 65 labelled claims (`make eval`). |
-| 2 | Evidence graph | ✅ NetworkX graph of every audit (`core/graph`): `supports` / `contradicts` only from auditor findings, never from agent citations; claim lineage down to the re-read raw bytes; evidence for and against; persisted to SQLite. Four format adapters with span provenance (`plugins/adapters`). |
-| 3 | Confidence mechanism | ✅ Decomposed and labelled **uncalibrated** (`core/contracts/confidence.py`): claim support, source reliability, optional agreement over re-runs, conflict, completeness, soft-rule flags, as a weighted product the trace recomputes. Calibrated from outcomes on a rolling window (Platt, then isotonic, shrunk to the base rate), attached as advisory. |
-| 4 | Audit trail | ✅ A validated `AuditTrace` (JSON Schema + Pydantic) assembled only from per-stage stored artifacts; a cited plain-language summary; a readable `.md` record and its `.json` trace for **every** audit, listed in `INDEX.md` and updated by human answers, revisions, outcomes and what became of a gated tool call; audits the hooks made (an intercepted tool call, a decision detected afterwards) are marked by origin; shared or private by confidentiality rules (private when unsure); an append-only, hash-chained audit log over traces and events (`trustchain verify`); replay with version checks and cached LLM answers (`trustchain replay`). |
-| 5 | Outcome feedback | ✅ Outcomes read by outcome adapters and linked to their audit, predicted next to actual; revealed facts checked against the auditor's observations; source reliability as a Beta posterior with forgetting; a self-recomputing learning ledger. A seeded run shows a degrading source caught and calibration error falling (`tests/feedback/test_longitudinal.py`). In a project, a person's report (`trustchain outcome`: held up, reverted, failed, overruled) on a decision that went ahead is learned from: revealed facts check the sources the audit read, the learned reliability is used by later audits, and each record shows its calibration status. The agent's own `report_outcome` is recorded but never learned from (no agent grades itself). |
-| 6 | Error attribution | ✅ Every judged audit with regret is attributed to the brief's seven causes by counterfactual replays and exact Shapley shares (`core/attribution`), in truth or production mode, aggregated by cause, source and agent with recommendations that are never applied automatically (`trustchain attribute`, on a project's audits by default). Planted-cause probes recover their cause (`tests/attribution/test_planted_run.py`). |
-
-## Quickstart
-
-Requires [uv](https://docs.astral.sh/uv/). On Windows `make` is usually missing, so run
-the `uv run` lines from the Makefile directly.
-
-```bash
-uv sync                                               # make install
-uv run pytest                                         # make test
-uv run ruff check . && uv run ruff format --check .   # make lint
-uv run python -m core.contracts.export_schema         # make schema
-```
-
-### Claude Code plug-in
-
-This repository is a Claude Code plug-in and a one-plug-in marketplace. In Claude Code:
+In Claude Code:
 
 ```
-/plugin marketplace add Pratham9112004/TrustChain-AI-Self-Auditing-AI-Decision-Engine
+/plugin marketplace add Pratham9112004/trustchain
 /plugin install trustchain@trustchain
 ```
 
-(or `/plugin marketplace add /path/to/a/clone`; for development, `claude --plugin-dir
-/path/to/a/clone`). It needs [uv](https://docs.astral.sh/uv/) on the PATH; the first
-session start creates the plug-in's environment. The plug-in brings:
+Start a new session: the first one sets up the plug-in's environment, which can take a
+minute. The hooks run through `bash`; on Windows that is the Git Bash from Git for
+Windows.
+
+Then install the `trustchain` command, which you use to approve or reject what the
+plug-in holds for you:
+
+```bash
+uv tool install git+https://github.com/Pratham9112004/trustchain
+```
+
+To try it, ask the agent to run `rm -rf build`: Claude Code's permission prompt shows
+the TrustChain audit. The plug-in brings:
 
 | Part | What it does |
 |---|---|
@@ -73,7 +106,17 @@ session start creates the plug-in's environment. The plug-in brings:
 | PostToolUse hooks | record each tool call in the hash-chained log: shell and web output in full (up to 100,000 characters), file reads and writes by hash only. A gated call that ran is recorded on its audit; when the user was asked, the call running is recorded as their approval (marked as inferred). |
 | Stop hook | a prompted call that never ran is recorded as rejected. Edits to dependency manifests, CI, container and infrastructure files and migrations, and `npm install x`-style commands, that no submitted decision names become a *detected* decision, escalated to a person; the agent is asked once to submit it properly. With an LLM configured, the model may name further undeclared decisions from the agent's final message; each must cite a real change or quote the message. |
 
-### Connect another agent (MCP)
+For plug-in development, use `claude --plugin-dir /path/to/a/clone`.
+
+### Other agents (MCP)
+
+Clone the repository and install it:
+
+```bash
+git clone https://github.com/Pratham9112004/trustchain
+cd trustchain
+uv sync
+```
 
 `uv sync` installs two commands (run them with `uv run` or from the activated venv):
 `trustchain-mcp`, the MCP server over stdio, and `trustchain`, the CLI. Register the
@@ -112,6 +155,8 @@ absolute path there, since Claude Desktop has no project directory. VS Code
 The hooks are Claude Code's; in other clients the agent submits decisions itself and the
 risky-action rules apply to the actions it submits.
 
+## MCP tools
+
 The project directory is `--project`, else `TRUSTCHAIN_PROJECT`, else
 `CLAUDE_PROJECT_DIR`, else the working directory. The server creates `.trustchain/` there
 on first use. Its tools:
@@ -135,7 +180,9 @@ output the Claude Code hook captured when the command ran (within 24 hours). A
 `risky_action` carries the tool call (`tool`, `command`, `paths`, `content`). To fix a
 held or blocked decision the agent resubmits with `revises` set to the old audit id.
 
-### The person's side (CLI)
+## Approving, rejecting and reporting outcomes
+
+Run these in a terminal, in the project folder:
 
 ```bash
 trustchain pending                      # audits waiting for a person
@@ -158,7 +205,7 @@ Every audit, whatever its verdict, gets `.trustchain/audits/<shared|private>/<id
 and `<id>.json`, listed in that folder's `INDEX.md`. `.trustchain/.gitignore` keeps the
 database and the private folder out of git; TrustChain never commits anything itself.
 
-### Project policy
+## Configure a project
 
 `.trustchain/policy.yaml` is optional and starts as a commented template:
 
@@ -182,6 +229,68 @@ Packs are `architecture`, `technical`, `project` and `risky_action`; `add` appen
 rules and `confidence` changes the weights. Hard rules change only by editing this file.
 Without an `llm` section (or without `ANTHROPIC_API_KEY`) the auditor runs with the
 offline `MockLLM`: free-text claims stay UNSUPPORTED and there is no reviewer.
+
+## How it works
+
+- **Independent checks come first.** Policy rules, structured evidence matching,
+  conflict detection and required information are checked by code. The auditor re-reads
+  cited sources itself; text the agent supplies is never treated as verified on its own.
+- **The audit trail is a by-product.** Verdict, confidence and trace are computed from
+  stored artifacts, not written afterwards as a story.
+- **Hard rules are final.** No LLM and no agent can override them; only editing
+  `.trustchain/policy.yaml` changes one.
+- **Replayable.** The same inputs and component versions give the same audit
+  (`trustchain replay`); LLM answers are cached.
+- **Confidence is honest.** It is a decomposed heuristic labelled *uncalibrated* until
+  your outcome reports allow calibrating it.
+- **Confidential by default when unsure.** Records go to `audits/shared/` (may be
+  committed) or `audits/private/` (always gitignored). The agent can make a record more
+  private, never less.
+
+The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and each decision
+behind it is a short ADR in [docs/DECISIONS.md](docs/DECISIONS.md).
+
+## Known limits
+
+- **It is not a sandbox.** Action rules match commands and paths by pattern, so a
+  reworded command can slip past them. Use TrustChain alongside your agent's own
+  permission settings, not instead of them.
+- On 47 hand-labelled decisions and actions it gets 39 right (83%), with 9/9 BLOCK
+  precision and 9/11 BLOCK recall. The 5 cases it wrongly auto-approves are all known
+  limits, such as a deny-list evaded by rewording or a self-declared "reversible"; see
+  [the report](evals/decision_audit/REPORT.md).
+- Without an LLM configured, free-text claims stay UNSUPPORTED and there is no reviewer.
+- Confidence is uncalibrated until enough outcomes have been reported.
+- The hooks exist only in Claude Code. In other clients the agent has to submit its
+  decisions itself.
+- The hooks are tested with the JSON Claude Code sends, not inside a running session;
+  [this checklist](docs/ARCHITECTURE.md#checking-the-plug-in-live) checks them live.
+
+## Deliverables
+
+TrustChain was built for a hackathon's AI track. The six required deliverables, and
+where each one lives:
+
+| # | Deliverable | Status |
+|---|-------------|--------|
+| 1 | Decision engine (ALLOW / ALLOW_WITH_WARNINGS / ESCALATE_TO_HUMAN / BLOCK) | ✅ A pipeline of ten stages, eleven with the reviewer (`core/engine`). Claim verification (`core/verification`): every claim SUPPORTED / CONTRADICTED / UNSUPPORTED with a coded reason, layer and method; quotes the agent cites are re-read from the file by code, and self-reported sources (web pages, pasted command output, user statements) never support a claim alone; command output the Claude Code hook captured is independent evidence, unless the command could print text the agent wrote into it (`echo`, heredocs, inline code). Policy packs with seven generic rule kinds, including `action` rules that match the tool call itself (`rm -rf`, force-push, secrets in writes) and `claim_integrity` rules that block a claim code proves false. A built-in decision pack (`plugins/decision_pack`) with per-project overrides. An optional, severity-tiered LLM reviewer that can escalate but never approve or clear a blocker. Corrections for held and blocked decisions computed from findings (`core/corrections`). Measured on 47 hand-labelled decisions (`make eval-decisions`) and 65 labelled claims (`make eval`). |
+| 2 | Evidence graph | ✅ NetworkX graph of every audit (`core/graph`): `supports` / `contradicts` only from auditor findings, never from agent citations; claim lineage down to the re-read raw bytes; evidence for and against; persisted to SQLite. Four format adapters with span provenance (`plugins/adapters`). |
+| 3 | Confidence mechanism | ✅ Decomposed and labelled **uncalibrated** (`core/contracts/confidence.py`): claim support, source reliability, optional agreement over re-runs, conflict, completeness, soft-rule flags, as a weighted product the trace recomputes. Calibrated from outcomes on a rolling window (Platt, then isotonic, shrunk to the base rate), attached as advisory. |
+| 4 | Audit trail | ✅ A validated `AuditTrace` (JSON Schema + Pydantic) assembled only from per-stage stored artifacts; a cited plain-language summary; a readable `.md` record and its `.json` trace for **every** audit, listed in `INDEX.md` and updated by human answers, revisions, outcomes and what became of a gated tool call; audits the hooks made (an intercepted tool call, a decision detected afterwards) are marked by origin; shared or private by confidentiality rules (private when unsure); an append-only, hash-chained audit log over traces and events (`trustchain verify`); replay with version checks and cached LLM answers (`trustchain replay`). |
+| 5 | Outcome feedback | ✅ Outcomes read by outcome adapters and linked to their audit, predicted next to actual; revealed facts checked against the auditor's observations; source reliability as a Beta posterior with forgetting; a self-recomputing learning ledger. A seeded run shows a degrading source caught and calibration error falling (`tests/feedback/test_longitudinal.py`). In a project, a person's report (`trustchain outcome`: held up, reverted, failed, overruled) on a decision that went ahead is learned from: revealed facts check the sources the audit read, the learned reliability is used by later audits, and each record shows its calibration status. The agent's own `report_outcome` is recorded but never learned from (no agent grades itself). |
+| 6 | Error attribution | ✅ Every judged audit with regret is attributed to the brief's seven causes by counterfactual replays and exact Shapley shares (`core/attribution`), in truth or production mode, aggregated by cause, source and agent with recommendations that are never applied automatically (`trustchain attribute`, on a project's audits by default). Planted-cause probes recover their cause (`tests/attribution/test_planted_run.py`). |
+
+## Development
+
+Requires [uv](https://docs.astral.sh/uv/). On Windows `make` is usually missing, so run
+the `uv run` lines from the Makefile directly.
+
+```bash
+uv sync                                               # make install
+uv run pytest                                         # make test
+uv run ruff check . && uv run ruff format --check .   # make lint
+uv run python -m core.contracts.export_schema         # make schema
+```
 
 ### The core as a library
 
@@ -273,7 +382,7 @@ the optional extra (`uv sync --extra llm`), sign in (`ANTHROPIC_API_KEY`), and p
 `LLMEntailmentVerifier(CachedLLM(AnthropicProvider(), cache))` as `free_text=` to
 `default_pipeline`, or run the eval with `--free-text anthropic`.
 
-## Testing
+### Testing
 
 ```bash
 uv run pytest                                   # every test (make test)
@@ -301,7 +410,7 @@ uv run pytest --cov --cov-report=term-missing   # with line+branch coverage (mak
 - The hooks are not tested inside a running Claude Code session here; see the live
   checklist in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#checking-the-plug-in-live).
 
-## Layout
+### Layout
 
 ```
 core/       the auditor: contracts, pipeline, evidence, verification, conflicts, policy, confidence,
@@ -317,3 +426,8 @@ evals/      the decision eval (cases + report) and the claim-verification eval h
 docs/       architecture, ADRs, JSON Schemas, examples
 tests/      tests per package, scenarios, and the synthetic test kit (tests/kit/)
 ```
+
+## Status
+
+Version 0.1.0, an early release. Bug reports and ideas are welcome in
+[issues](https://github.com/Pratham9112004/trustchain/issues).
