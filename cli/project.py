@@ -3,6 +3,8 @@
     trustchain pending                          # decisions waiting for a person
     trustchain approve AUDIT_ID [--note TEXT]   # interactive terminal only
     trustchain reject AUDIT_ID [--note TEXT]    # interactive terminal only
+    trustchain outcome AUDIT_ID STATUS [--note TEXT] [--fact FIELD=VALUE ...]
+                                                # interactive terminal only
     trustchain audits list [--status S]
     trustchain audits show AUDIT_ID
     trustchain audits share AUDIT_ID            # interactive terminal only
@@ -12,7 +14,8 @@
 They act on the project in ``--project`` (default: the working directory).
 
 A person's answer must come from the person, not from the agent (principle 11). So
-``approve``, ``reject`` and ``share`` refuse to run without an interactive terminal,
+``approve``, ``reject``, ``outcome`` and ``share`` refuse to run without an interactive
+terminal,
 and ask the user to type part of the audit ID before acting. This stops an agent that
 runs shell commands without a terminal; it is not a defence against one that drives a
 pseudo-terminal, which is why the action pack also denies these commands outright.
@@ -22,10 +25,18 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import json
 import sys
 from collections.abc import Callable
 
-from core.contracts import ApprovalChannel, HumanChoice, Visibility, VisibilityActor
+from core.contracts import (
+    ApprovalChannel,
+    HumanChoice,
+    OutcomeReporter,
+    OutcomeStatus,
+    Visibility,
+    VisibilityActor,
+)
 from trustchain.config import ConfigError
 from trustchain.records import AuditState, Status
 from trustchain.service import TrustChain, TrustChainError, verdict_line
@@ -100,6 +111,35 @@ def cmd_reject(args: argparse.Namespace) -> int:
     return _decide(args, HumanChoice.REJECT)
 
 
+def _fact(text: str) -> tuple[str, object]:
+    """``FIELD=VALUE``; the value is read as JSON when it parses (numbers, true), else text."""
+    field, sep, raw = text.partition("=")
+    if not sep or not field.strip():
+        raise TrustChainError(f"--fact {text!r}: expected FIELD=VALUE")
+    try:
+        value: object = json.loads(raw)
+    except ValueError:
+        value = raw
+    if isinstance(value, dict | list):
+        raise TrustChainError(f"--fact {text!r}: the value must be a single value")
+    return field.strip(), value
+
+
+def cmd_outcome(args: argparse.Namespace) -> int:
+    facts = dict(_fact(f) for f in args.fact or ())
+    with _open(args) as tc:
+        state = tc.state(args.audit_id)
+        print(f"Outcome: {args.status}" + (f"; revealed {facts}" if facts else ""))
+        if not _confirm(state, f"report {args.status!r} for", args.ask, args.interactive()):
+            return 1
+        receipt = tc.report_outcome(
+            state.audit_id, OutcomeStatus(args.status), reported_by=OutcomeReporter.USER,
+            note=args.note, facts=facts,
+        )  # fmt: skip
+        print(f"{receipt.state.audit_id}: outcome {args.status} {receipt.why}.")
+    return 0
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     with _open(args) as tc:
         states = sorted(
@@ -169,6 +209,21 @@ def add_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> No
         p.add_argument("audit_id", metavar="AUDIT_ID")
         p.add_argument("--note", help="why")
         p.set_defaults(func=func)
+
+    p = sub.add_parser(
+        "outcome", help="report what happened to a decision (interactive terminal only)"
+    )
+    project(p)
+    p.add_argument("audit_id", metavar="AUDIT_ID")
+    p.add_argument("status", choices=[s.value for s in OutcomeStatus])
+    p.add_argument("--note", help="what happened")
+    p.add_argument(
+        "--fact",
+        action="append",
+        metavar="FIELD=VALUE",
+        help="a fact the outcome revealed, e.g. python.requires=>=3.12 (repeatable)",
+    )
+    p.set_defaults(func=cmd_outcome)
 
     a = sub.add_parser("audits", help="list, show, share or unshare audit records")
     asub = a.add_subparsers(dest="audits_command", required=True)

@@ -8,6 +8,8 @@ them in its policy file, which is the only way a hard rule changes (principle 4)
       paths: ["finance/*", "*.pem"]      # a decision citing or touching these is private
       keywords: [acquisition, salary]    # ...or mentioning these
     llm: {provider: anthropic, model: claude-sonnet-5-5}   # off unless set
+    hooks:
+      decision_files: {ci: [".github/workflows/*", "ci/*"]}  # per category, replaces it
     packs:
       architecture:
         disable: [rule_architecture.risks_named]
@@ -29,7 +31,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, field_validator
 
 import plugins
 from core.contracts import Visibility
@@ -61,6 +63,29 @@ DEFAULT_CONFIDENTIAL_PATHS = (
     "*password*",
 )
 
+#: Files whose edit usually carries a decision, by category (ADR-068). A project's
+#: ``hooks.decision_files`` replaces a category's list; an empty list turns it off.
+DEFAULT_DECISION_FILES: dict[str, tuple[str, ...]] = {
+    "dependencies": (
+        "pyproject.toml", "requirements*.txt", "requirements/*.txt", "setup.py", "setup.cfg",
+        "Pipfile", "package.json", "Cargo.toml", "go.mod", "Gemfile", "pom.xml",
+        "build.gradle", "build.gradle.kts", "composer.json", "*.csproj",
+    ),
+    "ci": (
+        ".github/workflows/*", ".gitlab-ci.yml", ".circleci/*", "azure-pipelines.yml",
+        "Jenkinsfile",
+    ),
+    "infrastructure": (
+        "Dockerfile", "Dockerfile.*", "*.dockerfile", "docker-compose*.yml",
+        "docker-compose*.yaml", "compose.yml", "compose.yaml", "*.tf", "terraform/*",
+        "k8s/*", "kubernetes/*", "helm/*", "deploy/*",
+    ),
+    "data_schema": (
+        "migrations/*", "*/migrations/*", "alembic/*", "alembic/versions/*", "db/migrate/*",
+        "schema.sql", "*.prisma",
+    ),
+}  # fmt: skip
+
 STARTER_POLICY = """\
 # TrustChain policy for this project. Everything here is optional; see the README.
 #
@@ -69,6 +94,8 @@ STARTER_POLICY = """\
 #   paths: ["finance/*"]       # audits citing or touching these stay private
 #   keywords: [acquisition]    # ...or mentioning these words
 # llm: {provider: anthropic, model: claude-sonnet-5-5}   # meaning checks + reviewer
+# hooks:
+#   decision_files: {ci: [".github/workflows/*"]}   # edits the Stop hook treats as decisions
 # packs:
 #   architecture:
 #     disable: [rule_architecture.risks_named]
@@ -116,11 +143,31 @@ class LLMSettings(Contract):
     reword: bool = False  # LLM rewording of corrections
 
 
+DecisionCategory = Literal["dependencies", "ci", "infrastructure", "data_schema"]
+
+
+class HookSettings(Contract):
+    """How the Claude Code hooks treat this project (ADR-068)."""
+
+    decision_files: dict[DecisionCategory, tuple[str, ...]] = Field(
+        default_factory=lambda: dict(DEFAULT_DECISION_FILES)  # type: ignore[arg-type]
+    )
+    detect_undeclared: bool = True
+
+    @field_validator("decision_files", mode="after")
+    @classmethod
+    def _over_defaults(
+        cls, value: dict[DecisionCategory, tuple[str, ...]]
+    ) -> dict[DecisionCategory, tuple[str, ...]]:
+        return {**DEFAULT_DECISION_FILES, **value}  # type: ignore[dict-item]
+
+
 class ProjectPolicy(Contract):
     version: Literal[1] = 1
     requirements: tuple[str, ...] = DEFAULT_REQUIREMENTS
     confidential: Confidentiality = Confidentiality()
     llm: LLMSettings = LLMSettings()
+    hooks: HookSettings = HookSettings()
     packs: dict[Slug, PackEdits] = Field(default_factory=dict)
 
 

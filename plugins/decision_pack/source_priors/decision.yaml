@@ -1,10 +1,12 @@
 # Source reliability priors of the built-in decision pack. HAND-SET ASSUMPTIONS, not
 # learned values: they weigh conflicting evidence until outcomes update them.
 #
-# Project files are what the auditor re-reads itself, so they rank highest. Sources only
-# the agent vouches for (its declaration, pasted pages, command output, reported user
-# statements) never support a claim on their own (ADR-052); their priors only matter
-# when they disagree with a file.
+# Project files are what the auditor re-reads itself, so they rank highest. Command
+# output the harness captured (a hook saw the command run) did not pass through the
+# agent, but the agent chose the command, so it ranks just below project files. Sources
+# only the agent vouches for (its declaration, pasted pages, pasted command output,
+# reported user statements) never support a claim on their own (ADR-052); their priors
+# only matter when they disagree with a file.
 
 default: {alpha: 1, beta: 1}
 
@@ -29,6 +31,10 @@ priors:
     alpha: 7
     beta: 3
     note: Any other file in the project; may be stale, a draft or generated.
+  harness.command_output:
+    alpha: 7
+    beta: 3
+    note: Output of a command the agent ran, captured by the harness (a hook), not pasted by the agent.
   user.statement:
     alpha: 6
     beta: 4

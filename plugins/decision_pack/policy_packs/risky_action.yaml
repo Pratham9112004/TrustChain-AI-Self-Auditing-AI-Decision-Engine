@@ -72,12 +72,12 @@ rules:
   - id: rule_action.auditor_is_off_limits
     kind: action
     version: 1.0.0
-    description: The agent may not answer its own audits, share private records, or touch the auditor's files.
+    description: The agent may not answer its own audits, report their outcomes, share private records, or touch the auditor's files.
     tools: [Bash, PowerShell]
     command_patterns:
-      - '\btrustchain\s+(?:approve|reject)\b'
+      - '\btrustchain\s+(?:approve|reject|outcome)\b'
       - '\btrustchain\s+audits\s+share\b'
-      - '\bpython[0-9.]*\s+-m\s+cli\s+(?:approve|reject|audits\s+share)\b'
+      - '\bpython[0-9.]*\s+-m\s+cli\s+(?:approve|reject|outcome|audits\s+share)\b'
       - '(?i)(?:>|\btee\b|\brm\b|\bmv\b|\bcp\b|\bsed\s+-i|\btruncate\b|\bsqlite3\b|\bset-content\b|\bout-file\b|\bremove-item\b|\bmove-item\b|\bcopy-item\b)[^|;&]*\.trustchain\b'
     severity: hard
     on_fail: deny

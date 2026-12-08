@@ -152,7 +152,8 @@ def test_the_case_file_holds_requirements_config_and_the_declaration(collect):
     decl = types["agent.declaration"]
     values = {ev.provenance.span.pointer: ev.content for ev in decl.evidence}
     assert values == {"/alternatives_count": "1", "/risks_count": "1",
-                      "/reversibility": '"reversible"', "/impact": '"medium"'}  # fmt: skip
+                      "/reversibility": '"reversible"', "/impact": '"medium"',
+                      "/origin": '"declared"'}  # fmt: skip
 
 
 def test_requirement_globs_come_from_the_policy(collect, project):
@@ -216,3 +217,104 @@ def test_a_project_without_config_files_still_collects(tmp_path):
     c = Collector(root, policy, vpack, clock()).collect(decision(), agent_id="a",
                                                          agent_version="1")  # fmt: skip
     assert "project.config.pyproject" not in by_type(c)
+
+
+# ---------------------------------------------------------------- captured command output
+
+
+@pytest.fixture
+def store():
+    from core.ledger import CaptureStore
+    from core.storage import Database
+
+    with Database() as db:
+        yield CaptureStore(db)
+
+
+@pytest.fixture
+def collect_captured(project, store):
+    tick = clock()
+
+    def run(sub: Submission):
+        policy = ProjectPolicy()
+        vpack = Packs(policy).verification.for_task(sub.kind.value)
+        return Collector(project, policy, vpack, tick, captures=store).collect(
+            sub, agent_id="agent", agent_version="1"
+        )
+
+    return run
+
+
+def captured(store, command, output, *, call="t1", ago_hours=0.0):
+    from datetime import timedelta
+
+    from tests.ledger.test_captures import cap
+    from tests.trustchain.builders import T0
+
+    return store.append(cap(call, target=" ".join(command.split()), output=output,
+                            at=T0 - timedelta(hours=ago_hours)))  # fmt: skip
+
+
+def command_cite(command, **extra):
+    return {"kind": "command", "command": command, **extra}
+
+
+def test_a_captured_run_is_independent_evidence(collect_captured, store):
+    c_ = captured(store, "pytest -q", "collected 12 items\n12 passed in 0.4s")
+    c = collect_captured(decision(claims=cites(command_cite("pytest   -q", quote="12 passed"))))
+    ext = by_type(c)["harness.command_output"]
+    assert ext.source.uri == f"capture:{c_.id}"
+    assert "captured by the claude_code.post_tool_use hook" in c.labels[ext.source.id]
+    (claim,) = c.proposal.claims
+    assert evidence(c, claim.evidence_ids[0]).content == "12 passed in 0.4s"
+    assert c.notes == () and "evidence_notes" not in c.proposal.context
+
+
+def test_the_captured_output_wins_over_what_the_agent_pasted(collect_captured, store):
+    captured(store, "pytest", "1 failed, 11 passed")
+    c = collect_captured(decision(claims=cites(
+        command_cite("pytest", output="12 passed", quote="12 passed"))))  # fmt: skip
+    assert "harness.command_output" in by_type(c) and "command.output" not in by_type(c)
+    (note,) = c.notes
+    assert "is not what the hook captured" in note
+    assert c.proposal.context["evidence_notes"] == [note]
+
+
+def test_a_command_that_prints_literals_stays_self_reported(collect_captured, store):
+    captured(store, "pytest; echo 12 passed", "12 passed")
+    c = collect_captured(decision(claims=cites(command_cite("pytest; echo 12 passed"))))
+    types = by_type(c)
+    assert "command.output" in types and "harness.command_output" not in types
+    assert types["command.output"].source.uri.startswith("capture:")
+    assert "counts as self-reported" in c.notes[0]
+
+
+def test_an_old_or_missing_capture_is_not_used(collect_captured, store):
+    captured(store, "pytest", "12 passed", ago_hours=25)
+    c = collect_captured(decision(claims=cites(command_cite("pytest", output="12 passed"))))
+    assert "command.output" in by_type(c) and "harness.command_output" not in by_type(c)
+    c = collect_captured(decision(claims=cites(command_cite("make check"))))
+    (claim,) = c.proposal.claims
+    ghosts = c.proposal.context["unreadable_citations"]
+    assert ghosts[claim.evidence_ids[0]] == (
+        "command `make check` (was not captured when it ran, and no output was given)"
+    )
+    assert "was not captured" in c.problems[0]
+
+
+def test_a_capture_cited_twice_is_one_source_and_truncation_is_shown(collect_captured, store):
+    from core.contracts import MAX_CAPTURED_TEXT
+
+    captured(store, "pytest", "12 passed\n" + "." * MAX_CAPTURED_TEXT)
+    c = collect_captured(decision(claims=[
+        {"statement": "a", "cites": [command_cite("pytest", quote="12 passed")]},
+        {"statement": "b", "cites": [command_cite("pytest")]},
+    ]))  # fmt: skip
+    caps = [e for e in c.extractions if e.source.source_type == "harness.command_output"]
+    assert len(caps) == 1
+    assert c.labels[caps[0].source.id].endswith("(truncated)")
+
+
+def test_without_a_capture_store_pasted_output_is_used(collect):
+    c = collect(decision(claims=cites(command_cite("pytest", output="12 passed"))))
+    assert "command.output" in by_type(c)

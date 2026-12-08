@@ -1,12 +1,14 @@
 """TrustChain command line: answer and browse audits, verify the log, replay, attribute.
 
     trustchain pending | approve AUDIT_ID | reject AUDIT_ID      (see cli/project.py)
+    trustchain outcome AUDIT_ID STATUS [--fact FIELD=VALUE]
     trustchain audits list | show | share | unshare | rebuild
     trustchain verify [--project DIR | --db audit.db] [--expect-head sha256:...]
     trustchain replay [--project DIR | --db audit.db] TRACE_ID [...] [--live-store]
     trustchain replay --db audit.db --all [--plugins DIR]
+    trustchain attribute [--project DIR] --all [--save] [--report]
     trustchain attribute --db audit.db --all [--save] [--report] [--plugins DIR]
-    trustchain attribute --db audit.db --verify [--plugins DIR]
+    trustchain attribute [--project DIR | --db audit.db] --verify
 
 ``trustchain`` is the installed script; ``uv run python -m cli`` is the same. Without
 ``--db``, ``verify`` and ``replay`` use the project's ``.trustchain/audit.db``, and
@@ -18,7 +20,9 @@ version mismatch).
 audits were made with (``policy_packs/``, ``verification_packs/``, ``source_priors/``,
 ``attribution/``); it defaults to the shipped ``plugins/``.
 
-``attribute`` works in production mode (the facts the outcomes revealed, realized-regret
+Without ``--db``, ``attribute`` works on the project's own audits with the project's
+effective packs and the decision pack's attribution settings. ``attribute`` works in
+production mode (the facts the outcomes revealed, realized-regret
 policy backtests, agent errors read from the trace). ``--verify`` re-derives every stored
 production attribution: one made on the same judged history must come out the same.
 
@@ -56,7 +60,7 @@ from core.replay import replay
 from core.storage import Database
 from core.verification.pack import PackRegistry
 from plugins.outcomes import default_outcome_adapters
-from trustchain.config import ProjectPaths, load_policy
+from trustchain.config import DECISION_PACK, ProjectPaths, load_policy
 
 PLUGINS_HELP = "plugin directory the audits were made with (default: the shipped plugins/)"
 
@@ -125,8 +129,14 @@ def cmd_replay(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
-def _engine(db: Database, repo: GraphRepository, plugins: Path) -> AttributionEngine:
-    packs = PackRegistry.from_dir(plugins / "verification_packs")
+def _engine(
+    db: Database, repo: GraphRepository, plugins: Path, project: ProjectPacks | None = None
+) -> AttributionEngine:
+    packs = (
+        project.verification
+        if project is not None
+        else PackRegistry.from_dir(plugins / "verification_packs")
+    )
     # the base priors only matter for future audits; attribution reads the stored history
     loop = LearningLoop(repo, SourceRegistry(), default_outcome_adapters(), packs=packs)
     cache: dict[str, AuditPipeline] = {}
@@ -134,13 +144,16 @@ def _engine(db: Database, repo: GraphRepository, plugins: Path) -> AttributionEn
     def made_with(trace: AuditTrace) -> AuditPipeline:
         key = trace.component_versions.model_dump_json()
         if key not in cache:
-            cache[key] = pipeline_for(trace, InMemoryEvidenceStore(), db, plugins=plugins)
+            cache[key] = pipeline_for(
+                trace, InMemoryEvidenceStore(), db, plugins=plugins, project=project
+            )
         return cache[key]
 
+    settings_dir = (DECISION_PACK if project is not None else plugins) / "attribution"
     return AttributionEngine(
         loop,
         made_with,
-        settings=AttributionRegistry.from_dir(plugins / "attribution"),
+        settings=AttributionRegistry.from_dir(settings_dir),
         reference=ProductionReference(),
         store=AttributionStore(repo),
     )
@@ -154,9 +167,12 @@ def _line(a: ErrorAttribution) -> str:
 
 def cmd_attribute(args: argparse.Namespace) -> int:
     plugins = _plugins(args.plugins)
-    with _open(args.db) as db:
+    project = None
+    if args.db is None:
+        project = ProjectPacks(load_policy(ProjectPaths(args.project).policy))
+    with _open(_db_path(args)) as db:
         repo = GraphRepository(db)
-        engine = _engine(db, repo, plugins)
+        engine = _engine(db, repo, plugins, project)
         if args.verify:
             return _verify_attributions(engine)
         if not args.all and not args.trace_ids:
@@ -238,7 +254,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.set_defaults(func=cmd_replay)
 
     a = sub.add_parser("attribute", help="attribute judged audits to causes (production mode)")
-    a.add_argument("--db", required=True, help="SQLite audit database file")
+    a.add_argument("--db", help="SQLite audit database file (default: the project's)")
+    a.add_argument("--project", default=".", help="the project directory (default: .)")
     a.add_argument("trace_ids", nargs="*", metavar="TRACE_ID")
     a.add_argument("--all", action="store_true", help="every audit with an outcome")
     a.add_argument("--save", action="store_true", help="store them (and log them)")

@@ -118,3 +118,36 @@ def test_the_llm_is_off_unless_configured_and_keyed(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     llm, why = provider_from_policy(LLMSettings(provider="anthropic"))
     assert llm is None and "ANTHROPIC_API_KEY is not set" in why
+
+
+def test_hook_settings_merge_over_the_default_decision_files(tmp_path):
+    from trustchain.config import DEFAULT_DECISION_FILES
+
+    assert ProjectPolicy().hooks.decision_files == DEFAULT_DECISION_FILES
+    assert ProjectPolicy().hooks.detect_undeclared
+    policy = load_policy(
+        write(
+            tmp_path / "p.yaml",
+            """
+hooks:
+  detect_undeclared: false
+  decision_files:
+    ci: [ci/*.yml]
+""",
+        )
+    )
+    assert not policy.hooks.detect_undeclared
+    assert policy.hooks.decision_files["ci"] == ("ci/*.yml",)
+    assert policy.hooks.decision_files["dependencies"] == DEFAULT_DECISION_FILES["dependencies"]
+
+
+@pytest.mark.parametrize(
+    "text", ["hooks: {decision_files: {secrets: ['*.pem']}}", "hooks: {detect: yes}"]
+)
+def test_unknown_hook_settings_are_errors(tmp_path, text):
+    with pytest.raises(ConfigError):
+        load_policy(write(tmp_path / "p.yaml", text))
+
+
+def test_the_starter_policy_documents_the_hooks():
+    assert "hooks:" in STARTER_POLICY

@@ -12,8 +12,9 @@
 #   contradiction.
 #
 # `agent.declaration` is the auditor's JSON rendering of what the submission declares
-# (how many alternatives and risks it lists, reversibility, impact). Policy rules read
-# it; like every source only the agent vouches for (pasted pages, command output, the
+# (how many alternatives and risks it lists, reversibility, impact, and where the
+# submission came from: the agent, a hook that intercepted a tool call, or a detector
+# that found a decision the agent never submitted). Policy rules read it; like every source only the agent vouches for (pasted pages, command output, the
 # user's words as the agent reports them), it can never make a claim SUPPORTED.
 
 pack: decision
@@ -39,6 +40,9 @@ fields:
   decision.impact:
     type: string
     description: low, medium or high, as the agent declares it.
+  decision.origin:
+    type: string
+    description: declared (the agent submitted it), intercepted (a hook gated the tool call) or detected (found afterwards; the agent never submitted it).
   python.requires:
     type: string
     description: The Python versions the project supports (pyproject `requires-python`).
@@ -59,6 +63,7 @@ sources:
       /risks_count: decision.risks_count
       /reversibility: decision.reversibility
       /impact: decision.impact
+      /origin: decision.origin
   project.config.pyproject:
     text:
       - field: python.requires
@@ -76,4 +81,6 @@ sources:
       - field: python.version
         pattern: '(?m)^\s*(?P<value>[0-9][0-9a-z.+-]*)\s*$'
 
+# Sources only the agent vouches for. Command output the harness captured itself
+# (`harness.command_output`, ADR-066) is not among them: the agent never wrote it.
 self_reported_source_types: ["agent.*", "web.*", "command.*", "user.*"]

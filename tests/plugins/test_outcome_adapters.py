@@ -7,7 +7,11 @@ import pytest
 from core.contracts import Decision, OutcomeReport
 from core.feedback import OutcomeAdapterError, OutcomeAdapters, outcome_id
 from core.storage import Database
-from plugins.outcomes import RevealedDecisionAdapter, default_outcome_adapters
+from plugins.outcomes import (
+    DecisionOutcomeAdapter,
+    RevealedDecisionAdapter,
+    default_outcome_adapters,
+)
 from tests.feedback.builders import WORLD, T, make_env
 
 
@@ -80,9 +84,38 @@ def test_a_bad_revealed_field_path_is_refused(trace):
 
 def test_registry_lookup():
     reg = default_outcome_adapters()
-    assert reg.names == ("revealed_decision",)
+    assert reg.names == ("decision_outcome", "revealed_decision")
+    assert isinstance(reg.get("decision_outcome"), DecisionOutcomeAdapter)
     assert isinstance(reg.get("revealed_decision"), RevealedDecisionAdapter)
     with pytest.raises(OutcomeAdapterError, match="unknown outcome adapter 'nope'"):
         reg.get("nope")
     with pytest.raises(ValueError, match="twice"):
         OutcomeAdapters([RevealedDecisionAdapter(), RevealedDecisionAdapter()])
+
+
+# ---------------------------------------------------------------- decision outcomes
+
+
+@pytest.mark.parametrize(
+    ("status", "actual"),
+    [("held_up", "approve"), ("reverted", "deny"), ("failed", "deny"), ("overruled", "deny")],
+)
+def test_a_decision_outcome_says_whether_going_ahead_was_right(trace, status, actual):
+    a = DecisionOutcomeAdapter()
+    payload = {"status": status, "revealed_facts": {"python.requires": ">=3.12"}}
+    o = a.outcome(report(trace, a.name, payload), trace)
+    assert (o.target, o.actual) == ("decision.went_ahead_rightly", actual)
+    assert o.revealed_facts == {"python.requires": ">=3.12"}
+    assert a.judge(with_decision(trace, "approve"), o) is (actual == "approve")
+    assert a.judge(with_decision(trace, "deny"), o) is (actual == "deny")
+    assert a.judge(with_decision(trace, Decision.ESCALATE_TO_HUMAN.value), o) is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{}, {"status": "other"}, {"status": "held_up", "extra": 1}, {"status": "approve"}],
+)
+def test_a_decision_outcome_needs_a_known_status(trace, payload):
+    a = DecisionOutcomeAdapter()
+    with pytest.raises(OutcomeAdapterError, match="bad payload"):
+        a.outcome(report(trace, a.name, payload), trace)

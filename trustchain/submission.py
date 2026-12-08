@@ -7,8 +7,14 @@ file is re-read by the auditor, so only a file citation can make a claim SUPPORT
 
 - ``file``: a path in the project, ideally with a ``quote`` copied verbatim from it;
 - ``web``: a URL and the text the agent read there (the auditor does not fetch it);
-- ``command``: a command and the output the agent saw (the auditor does not run it);
+- ``command``: a command the agent ran. If a hook captured its output when it ran
+  (ADR-066), the auditor reads the captured output, not the agent's copy; otherwise the
+  agent's pasted ``output`` is recorded as self-reported (the auditor never runs it);
 - ``user``: something the user said, as the agent reports it.
+
+A submission's ``origin`` says where it came from: the agent declared it (MCP), a hook
+intercepted the tool call it describes, or a detector found a decision the agent made
+without submitting it. Only TrustChain's own integrations set anything but ``declared``.
 """
 
 from __future__ import annotations
@@ -31,6 +37,12 @@ class DecisionKind(StrEnum):
     TECHNICAL = "technical_decision"
     PROJECT = "project_decision"
     RISKY_ACTION = "risky_action"
+
+
+class Origin(StrEnum):
+    DECLARED = "declared"  # the agent submitted it
+    INTERCEPTED = "intercepted"  # a hook gated the tool call it describes
+    DETECTED = "detected"  # found afterwards; the agent never submitted it
 
 
 class Reversibility(StrEnum):
@@ -66,7 +78,10 @@ class WebCitation(Contract):
 class CommandCitation(Contract):
     kind: Literal["command"] = "command"
     command: Annotated[str, Field(min_length=1, max_length=2000)]
-    output: Pasted = Field(description="The output the agent saw.")
+    output: Pasted | None = Field(
+        default=None,
+        description="The output the agent saw. Not needed when a hook captured it.",
+    )
     quote: Text | None = None
 
 
@@ -129,6 +144,14 @@ class ActionInput(Contract):
         )
 
 
+class CallRef(Contract):
+    """The concrete tool call an intercepted submission describes."""
+
+    session: Annotated[str, Field(min_length=1, max_length=256)]
+    call_id: Annotated[str, Field(min_length=1, max_length=256)]
+    client: Annotated[str, Field(min_length=1, max_length=64)] = "claude-code"
+
+
 class Submission(Contract):
     kind: DecisionKind
     title: Annotated[str, Field(min_length=1, max_length=200)]
@@ -145,6 +168,13 @@ class Submission(Contract):
     )
     revises: Annotated[str, Field(min_length=1, max_length=128)] | None = Field(
         default=None, description="The audit ID this submission revises after corrections."
+    )
+    origin: Origin = Origin.DECLARED
+    call: CallRef | None = None
+    detected_from: tuple[Annotated[str, Field(min_length=1, max_length=300)], ...] = Field(
+        default=(),
+        max_length=50,
+        description="For a detected decision: what gave it away (changed files, commands).",
     )
 
     @model_validator(mode="after")

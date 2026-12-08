@@ -16,7 +16,10 @@ disk, not against text the agent pasted:
   unresolved reference instead of quietly dropping it;
 - web pages, command output and user statements are recorded as the agent gave them,
   under source types the decision pack marks as self-reported: they are in the record,
-  but on their own they never make a claim SUPPORTED.
+  but on their own they never make a claim SUPPORTED;
+- except a command a hook saw run (ADR-066): its captured output is read instead of the
+  agent's copy, as ``harness.command_output``, which can support a claim, unless the
+  command could print text the agent wrote into it (``echo``, a heredoc, inline code).
 
 The case file also gets the project's requirement documents and its config files
 (``pyproject.toml``, ``package.json``, ``.python-version``), cited or not, so the
@@ -28,7 +31,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -38,14 +41,17 @@ from core.contracts import (
     IdPrefix,
     Rationale,
     Task,
+    ToolCapture,
     canonical_json,
     make_id,
 )
 from core.contracts.common import Decision
 from core.evidence import Extraction
+from core.ledger import CaptureStore
 from core.verification.matching import find_quote
 from core.verification.pack import FieldType, VerificationPack
 from plugins.adapters import JsonDocumentAdapter, TextExcerptAdapter, line_bounds, trimmed
+from trustchain.commands import normalize_command, prints_literals
 from trustchain.config import STATE_DIR, ProjectPolicy
 from trustchain.submission import (
     CommandCitation,
@@ -69,6 +75,10 @@ CONFIG_FILES = {
 }
 DECLARATION = "agent.declaration"
 SELF_REPORTED = {"web": "web.page", "command": "command.output", "user": "user.statement"}
+CAPTURED_COMMAND = "harness.command_output"
+SHELL_TOOLS = ("Bash", "PowerShell")
+#: How old a captured command output may be and still stand in for a cited command.
+CAPTURE_WINDOW = timedelta(hours=24)
 
 
 @dataclass(frozen=True)
@@ -81,6 +91,9 @@ class Collected:
     """Citations the auditor could not read, and why."""
     touched: tuple[str, ...]
     """Project paths the decision cites or its action touches (for confidentiality)."""
+    notes: tuple[str, ...] = ()
+    """What the record should say about the evidence (e.g. a pasted command output that
+    is not what the hook captured)."""
 
 
 @dataclass
@@ -161,11 +174,13 @@ class Collector:
         policy: ProjectPolicy,
         pack: VerificationPack,
         clock: Callable[[], datetime],
+        captures: CaptureStore | None = None,
     ) -> None:
         self.root = root.resolve()
         self.policy = policy
         self.pack = pack
         self.clock = clock
+        self.captures = captures
         self.adapter = TextExcerptAdapter()
 
     # ------------------------------------------------------------------ files
@@ -227,7 +242,9 @@ class Collector:
         pasted: list[_Text] = []
         unreadable: dict[str, str] = {}
         problems: list[str] = []
+        notes: list[str] = []
         touched: list[str] = []
+        captured: dict[str, _Text] = {}
 
         def file(path: str) -> tuple[_Text | None, str]:
             """The file's text holder, or None plus the dangling evidence ID to cite."""
@@ -256,8 +273,19 @@ class Collector:
                 if isinstance(cite, FileCitation):
                     holder, ghost = file(cite.path)
                 else:
-                    holder, ghost = self._pasted(cite), ""
-                    pasted.append(holder)
+                    holder, note = self._cited(cite, now, captured)
+                    if note:
+                        notes.append(note)
+                    ghost = ""
+                    if holder is None:  # a command with neither a capture nor pasted output
+                        key = f"command `{normalize_command(cite.command)[:200]}`"  # type: ignore[union-attr]
+                        ghost = make_id(IdPrefix.EVIDENCE, case, "unreadable", key)
+                        if ghost not in unreadable:
+                            why = "was not captured when it ran, and no output was given"
+                            unreadable[ghost] = f"{key} ({why})"
+                            problems.append(f"{key} {why}")
+                    elif holder not in pasted:
+                        pasted.append(holder)
                 if holder is None:
                     plan.append((None, None, ghost, quote))
                     continue
@@ -327,6 +355,7 @@ class Collector:
                 "risks_count": len(sub.risks),
                 "reversibility": sub.reversibility.value,
                 "impact": sub.impact.value,
+                "origin": sub.origin.value,
             },
             case_id=case,
             received_at=now,
@@ -357,20 +386,70 @@ class Collector:
                 "reversibility": sub.reversibility.value,
                 "impact": sub.impact.value,
                 "claims": context_claims,
+                "origin": sub.origin.value,
+                **({"call": sub.call.model_dump(mode="json")} if sub.call else {}),
+                **({"detected_from": list(sub.detected_from)} if sub.detected_from else {}),
+                **({"evidence_notes": list(notes)} if notes else {}),
                 **({"unreadable_citations": dict(unreadable)} if unreadable else {}),
                 **({"revises": sub.revises} if sub.revises else {}),
                 **({"confidential": True} if sub.confidential else {}),
             },
             submitted_at=now,
         )
-        return Collected(proposal, tuple(extractions), labels, tuple(problems), tuple(touched))
+        return Collected(
+            proposal, tuple(extractions), labels, tuple(problems), tuple(touched), tuple(notes)
+        )
 
-    def _pasted(self, cite: WebCitation | CommandCitation | UserCitation) -> _Text:
+    def capture_of(self, command: str, now: datetime) -> ToolCapture | None:
+        """The latest captured run of ``command`` within ``CAPTURE_WINDOW``, if any."""
+        if self.captures is None:
+            return None
+        return self.captures.latest(
+            SHELL_TOOLS, normalize_command(command), since=now - CAPTURE_WINDOW
+        )
+
+    def _cited(
+        self,
+        cite: WebCitation | CommandCitation | UserCitation,
+        now: datetime,
+        captured: dict[str, _Text],
+    ) -> tuple[_Text | None, str | None]:
+        """The text a non-file citation contributes, and a note for the record."""
         if isinstance(cite, WebCitation):
-            return _Text(cite.content, SELF_REPORTED["web"], f"web page {cite.url}", uri=cite.url)
-        if isinstance(cite, CommandCitation):
-            return _Text(cite.output, SELF_REPORTED["command"], f"output of `{cite.command[:80]}`")
-        return _Text(cite.said, SELF_REPORTED["user"], "the user's words (as reported)")
+            return _Text(cite.content, SELF_REPORTED["web"], f"web page {cite.url}",
+                         uri=cite.url), None  # fmt: skip
+        if isinstance(cite, UserCitation):
+            return _Text(cite.said, SELF_REPORTED["user"], "the user's words (as reported)"), None
+        shown = f"`{cite.command[:80]}`"
+        cap = self.capture_of(cite.command, now)
+        if cap is not None and cap.output:
+            if cap.id in captured:
+                return captured[cap.id], None
+            literal = prints_literals(cite.command)
+            when = cap.observed_at.strftime("%Y-%m-%d %H:%M:%S UTC")
+            holder = _Text(
+                cap.output,
+                SELF_REPORTED["command"] if literal else CAPTURED_COMMAND,
+                f"output of {shown}, captured by the {cap.observer} hook at {when}"
+                + (" (truncated)" if cap.truncated else ""),
+                uri=f"capture:{cap.id}",
+            )
+            captured[cap.id] = holder
+            note = None
+            if literal:
+                note = (
+                    f"{shown} can print text written into the command itself (echo, a "
+                    "heredoc, inline code), so its captured output counts as self-reported"
+                )
+            elif cite.output is not None and cite.output.strip() not in cap.output:
+                note = (
+                    f"the output the agent gave for {shown} is not what the hook captured; "
+                    "the captured output was used"
+                )
+            return holder, note
+        if cite.output is None:
+            return None, None
+        return _Text(cite.output, SELF_REPORTED["command"], f"output of {shown}"), None
 
     def _claims(
         self,

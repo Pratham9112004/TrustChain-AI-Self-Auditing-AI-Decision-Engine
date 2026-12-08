@@ -28,6 +28,8 @@ from core.contracts import (
     OutcomeNote,
     PolicyStatus,
     Superseded,
+    ToolCallEvent,
+    ToolCallStage,
     VerdictCode,
     Visibility,
     VisibilityChange,
@@ -66,6 +68,20 @@ class AuditState:
     def revises(self) -> str | None:
         value = self.trace.proposal.context.get("revises")
         return str(value) if value else None
+
+    @property
+    def origin(self) -> str:
+        return str(self.trace.proposal.context.get("origin") or "declared")
+
+    @property
+    def calls(self) -> tuple[ToolCallEvent, ...]:
+        """What became of the tool call this audit gated, in order (ADR-065)."""
+        return tuple(e.body for e in self.events if isinstance(e.body, ToolCallEvent))
+
+    @property
+    def ran(self) -> bool:
+        """Whether a tool call ran on this audit's approval (an approval is used once)."""
+        return any(c.stage in (ToolCallStage.RAN, ToolCallStage.FAILED) for c in self.calls)
 
 
 def fold(trace: AuditTrace, events: Sequence[AuditEvent]) -> AuditState:
@@ -127,8 +143,26 @@ def record_json(state: AuditState, corrections: Sequence[Correction]) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=False) + "\n"
 
 
+_ORIGIN = {
+    "intercepted": "intercepted: a hook gated the agent's tool call before it ran",
+    "detected": "detected afterwards: the agent made this decision without submitting it",
+}
+
+_STAGE = {
+    "prompted": "the client asked the user in its permission prompt",
+    "held": "refused until a person answers this audit (the client could not ask)",
+    "allowed": "let through on a person's approval of this audit",
+    "ran": "ran",
+    "failed": "ran and failed",
+    "not_run": "never ran after the permission prompt (denied or interrupted)",
+}
+
+
 def render_markdown(
-    state: AuditState, corrections: Sequence[Correction], label: Label = lambda _i: None
+    state: AuditState,
+    corrections: Sequence[Correction],
+    label: Label = lambda _i: None,
+    learning: Sequence[str] = (),
 ) -> str:
     t = state.trace
     p = t.proposal
@@ -149,6 +183,15 @@ def render_markdown(
         + (f" ({state.decided_by})" if state.decided_by else "")
     )
     out.append(f"- **Visibility** {state.visibility.value} ({'; '.join(state.visibility_reasons)})")
+    if state.origin in _ORIGIN:
+        out.append(f"- **Origin** {_ORIGIN[state.origin]}")
+        call = ctx.get("call")
+        if isinstance(call, dict):
+            where = f"`{call.get('call_id')}` in session `{call.get('session')}`"
+            out.append(f"- **Tool call** {where}")
+        found = ctx.get("detected_from") or []
+        if found:
+            out.append("- **Detected from** " + "; ".join(_cell(x, 200) for x in found))  # type: ignore[union-attr]
     if state.revises:
         out.append(f"- **Revises** `{state.revises}`")
     if state.superseded_by:
@@ -231,6 +274,8 @@ def render_markdown(
     if t.unresolved_refs:
         out.append("**Cited but not found:** " + ", ".join(name(r) for r in t.unresolved_refs))
         out.append("")
+    for note in ctx.get("evidence_notes") or []:  # type: ignore[union-attr]
+        out += [f"**Note:** {_cell(note, 600)}", ""]
     sources = {s.id: s for s in t.sources}
     out += [
         "**Evidence the auditor read**",
@@ -306,10 +351,18 @@ def render_markdown(
                 line = f"superseded by the revised decision `{b.by_trace_id}`"
             elif isinstance(b, VisibilityChange):
                 line = f"made {b.visibility.value} by the {b.actor.value}: {'; '.join(b.reasons)}"
+            elif isinstance(b, ToolCallEvent):
+                line = f"tool call `{b.call_id}`: {_STAGE[b.stage.value]}"
+                line += f" ({_cell(b.detail, 300)})" if b.detail else ""
             else:
                 line = f"outcome reported by the {b.reported_by.value}: {b.status.value}"
                 line += f" ({b.note})" if b.note else ""
             out.append(f"- {when}: {line}")
+        out.append("")
+
+    if learning:
+        out += ["## Learning", ""]
+        out += [f"- {line}" for line in learning]
         out.append("")
 
     out += [
@@ -345,12 +398,17 @@ def render_index(states: Iterable[AuditState], visibility: Visibility) -> str:
 
 
 def write_records(
-    folder: Path, other: Path, state: AuditState, corrections: Sequence[Correction], label: Label
+    folder: Path,
+    other: Path,
+    state: AuditState,
+    corrections: Sequence[Correction],
+    label: Label,
+    learning: Sequence[str] = (),
 ) -> Path:
     """Write the audit's .md and .json into ``folder`` and remove any copy in ``other``."""
     folder.mkdir(parents=True, exist_ok=True)
     md = folder / f"{state.audit_id}.md"
-    md.write_text(render_markdown(state, corrections, label), encoding="utf-8")
+    md.write_text(render_markdown(state, corrections, label, learning), encoding="utf-8")
     (folder / f"{state.audit_id}.json").write_text(
         record_json(state, corrections), encoding="utf-8"
     )

@@ -1,0 +1,23 @@
+# Attribution settings of the built-in decision pack. HAND-SET ASSUMPTIONS.
+#
+# Regret is in units of one decision that went ahead and had to be undone (reverted,
+# failed or overruled). A person's time on a decision that needed none costs little;
+# a right decision blocked outright costs the agent a rework round.
+
+attribution: decision
+task_kinds: [architecture_decision, technical_decision, project_decision, risky_action]
+description: What audit errors cost when auditing a coding agent's decisions and actions.
+
+regret:
+  wrong_action: 1.0          # a decision approved automatically that was later undone
+  needless_block: 0.3        # a right decision blocked outright
+  needless_escalation: 0.05  # a person asked about a decision that needed no one
+
+admissibility:
+  min_gain: 1.0     # truth mode: expected regret saved over the history
+  min_changed: 5    # production: verdicts the variant must change
+  z: 1.645          # production: one-sided 95% on regret saved per changed verdict
+
+recommendations:
+  min_cases: 3
+  min_share: 0.05

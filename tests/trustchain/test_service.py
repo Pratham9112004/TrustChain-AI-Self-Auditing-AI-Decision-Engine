@@ -198,13 +198,16 @@ def test_private_records_are_never_committed(tc, project):
 
 def test_outcomes_are_recorded_after_the_verdict(tc):
     s = tc.submit(decision()).state
-    s = tc.report_outcome(
+    receipt = tc.report_outcome(
         s.audit_id,
         OutcomeStatus.REVERTED,
         reported_by=OutcomeReporter.AGENT,
         note="broke the build",
     )
+    s = receipt.state
     assert s.outcomes[0].status is OutcomeStatus.REVERTED and s.status is Status.APPROVED
+    assert not receipt.learned and "only a person's report" in receipt.why
+    assert tc.learning.records() == ()
     assert "outcome reported by the agent: reverted (broke the build)" in check_records(tc, s)
 
 

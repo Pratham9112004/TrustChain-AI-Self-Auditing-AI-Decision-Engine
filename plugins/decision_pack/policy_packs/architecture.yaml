@@ -47,6 +47,16 @@ rules:
     severity: hard
     on_fail: escalate
 
+  - id: rule_architecture.declared_by_the_agent
+    kind: threshold
+    version: 1.0.0
+    description: A architecture decision the agent made without submitting it (found afterwards) is reviewed by a person.
+    field: decision.origin
+    operator: eq
+    operand: declared
+    severity: hard
+    on_fail: escalate
+
   - id: rule_architecture.irreversible_needs_a_person
     kind: threshold
     version: 1.0.0

@@ -203,8 +203,10 @@ def build_server(tc: TrustChain) -> MCPServer:
 
         kind: architecture_decision | technical_decision | project_decision | risky_action.
         claims: what the decision rests on; cite project files with verbatim quotes
-        ({"kind": "file", "path": "docs/x.md", "quote": "..."}); web pages, command output
-        and user statements may be cited too, but only files count as verified evidence.
+        ({"kind": "file", "path": "docs/x.md", "quote": "..."}). A command you ran may be
+        cited as {"kind": "command", "command": "pytest -q"}: if a hook captured its output,
+        the auditor reads that. Web pages and user statements may be cited too, but they
+        are self-reported and never verify a claim on their own.
         action: for risky_action, the tool call ({"tool": "Bash", "command": "..."}).
         revises: the audit ID this resubmission fixes."""
         if call.state is None:
@@ -275,13 +277,14 @@ def build_server(tc: TrustChain) -> MCPServer:
         audit_id: str, status: OutcomeStatus, note: str | None = None
     ) -> dict[str, Any]:
         """Report what happened to a decision later: held_up, reverted, failed, overruled,
-        other."""
+        other. It is recorded on the audit; only a person's report (`trustchain outcome`)
+        is learned from."""
         try:
             with lock:
-                state = tc.report_outcome(
+                receipt = tc.report_outcome(
                     audit_id, status, reported_by=OutcomeReporter.AGENT, note=note
                 )
-                return result(state)
+                return result(receipt.state, learning=receipt.why)
         except TrustChainError as exc:
             return {"error": str(exc)}
 

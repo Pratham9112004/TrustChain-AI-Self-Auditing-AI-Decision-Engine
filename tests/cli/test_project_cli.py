@@ -130,3 +130,64 @@ def test_a_bad_policy_file_is_reported(project, capsys):
     (project / ".trustchain/policy.yaml").write_text("packs: {nope: {}}\n", encoding="utf-8")
     assert run(project, "pending")[0] == 1
     assert "no built-in pack named nope" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- outcomes (ADR-067)
+
+
+def test_a_persons_outcome_is_confirmed_and_learned_from(project, capsys):
+    (audit_id,) = submit(project, decision())
+    code, asked = run(project, "outcome", audit_id, "reverted", "--note", "too slow",
+                      "--fact", "python.requires=>=3.12", typed=audit_id[-6:])  # fmt: skip
+    out = capsys.readouterr().out
+    assert code == 0 and audit_id[-6:] in asked[0]
+    assert "revealed {'python.requires': '>=3.12'}" in out
+    assert f"{audit_id}: outcome reverted learned from (`fb_" in out
+    with open_project(project) as tc:
+        (o,) = tc.state(audit_id).outcomes
+        assert (o.status.value, o.reported_by.value, o.note) == ("reverted", "user", "too slow")
+        assert len(tc.learning.records()) == 1
+
+
+def test_an_outcome_needs_a_person_at_a_terminal(project, capsys):
+    (audit_id,) = submit(project, decision())
+    assert run(project, "outcome", audit_id, "held_up", tty=False)[0] == 1
+    assert run(project, "outcome", audit_id, "held_up", typed="no")[0] == 1
+    with open_project(project) as tc:
+        assert tc.state(audit_id).outcomes == ()
+
+
+@pytest.mark.parametrize(
+    ("fact", "message"),
+    [("nofield", "expected FIELD=VALUE"), ("=1", "expected FIELD=VALUE"),
+     ("a.b=[1]", "must be a single value"), ("Bad Key=1", "can't be learned from")],
+)  # fmt: skip
+def test_bad_facts_are_refused(project, capsys, fact, message):
+    (audit_id,) = submit(project, decision())
+    assert run(project, "outcome", audit_id, "held_up", "--fact", fact,
+               typed=audit_id[-6:])[0] == 1  # fmt: skip
+    assert message in capsys.readouterr().err
+
+
+def test_fact_values_are_read_as_json_when_they_parse():
+    from cli.project import _fact
+
+    assert _fact("a.b=3") == ("a.b", 3)
+    assert _fact(" a.b =true") == ("a.b", True)
+    assert _fact("a.b=x=y") == ("a.b", "x=y")
+
+
+def test_attribute_defaults_to_the_project(project, capsys):
+    (audit_id,) = submit(project, decision())
+    with open_project(project) as tc:
+        from core.contracts import OutcomeReporter, OutcomeStatus
+
+        tc.report_outcome(audit_id, OutcomeStatus.REVERTED, reported_by=OutcomeReporter.USER)
+    code, _ = run(project, "attribute", "--all", "--save", "--report")
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert f"{audit_id}: " in out and "1 attributed" in out and "1 stored" in out
+    assert "total regret" in out
+    assert run(project, "attribute", "--verify")[0] == 0
+    assert "identical" in capsys.readouterr().out
+    assert run(project, "verify")[0] == 0
