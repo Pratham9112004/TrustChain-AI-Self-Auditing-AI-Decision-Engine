@@ -34,6 +34,7 @@ from core.contracts import (
     Omission,
     PolicyResult,
     PolicyRule,
+    ReviewFinding,
     SelfConsistency,
     Source,
     Verdict,
@@ -65,6 +66,7 @@ SLOT_TYPES: dict[str, Any] = {
     "conflicts": tuple[Conflict, ...],
     "policy_results": tuple[PolicyResult, ...],
     "missing_info": tuple[MissingInfo, ...],
+    "review_findings": tuple[ReviewFinding, ...],
     "confidence": ConfidenceBreakdown,
     "verdict": Verdict,
 }

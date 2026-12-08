@@ -12,7 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-INTERNAL = {"core", "plugins", "cli", "tests", "evals"}
+INTERNAL = {"core", "plugins", "trustchain", "cli", "tests", "evals"}
 
 #: What each package may import from the project (prefix match on dotted module names).
 #: Nothing shipped may import ``tests`` (the test kit is a fixture, ADR-048).
@@ -21,10 +21,12 @@ ALLOWED: dict[str, set[str]] = {
     "core": {"core"},
     # Plugins (format and outcome adapters, LLM providers) build on the core.
     "plugins": {"core", "plugins"},
-    # Operator tools (verify the log, replay audits, attribute errors) wire core and plugins.
-    "cli": {"core", "plugins", "cli"},
+    # The product layer (per-project state, collector, records, MCP server) wires both.
+    "trustchain": {"core", "plugins", "trustchain"},
+    # The command line: answer and browse audits, verify the log, replay, attribute.
+    "cli": {"core", "plugins", "trustchain", "cli"},
     # Offline evaluations run the auditor on labelled data.
-    "evals": {"core", "plugins", "evals"},
+    "evals": {"core", "plugins", "trustchain", "evals"},
 }
 
 
@@ -120,7 +122,27 @@ def test_removed_packages_stay_removed():
         "plugins/adapters/api_response.py",
         "plugins/llm/anthropic.py",
         "plugins/outcomes/decision.py",
+        "plugins/adapters/text_excerpt.py",
+        "plugins/adapters/json_document.py",
+        "plugins/decision_pack/verification_packs/decision.yaml",
+        "plugins/decision_pack/policy_packs/architecture.yaml",
+        "plugins/decision_pack/policy_packs/technical.yaml",
+        "plugins/decision_pack/policy_packs/project.yaml",
+        "plugins/decision_pack/policy_packs/risky_action.yaml",
+        "plugins/decision_pack/source_priors/decision.yaml",
+        "core/review/llm.py",
+        "core/corrections/compute.py",
+        "core/corrections/reword.py",
+        "core/ledger/events.py",
+        "trustchain/submission.py",
+        "trustchain/config.py",
+        "trustchain/collect.py",
+        "trustchain/confidential.py",
+        "trustchain/records.py",
+        "trustchain/service.py",
+        "trustchain/mcp_server.py",
         "cli/main.py",
+        "cli/project.py",
         "cli/catalog.py",
         "evals/claim_verification/dataset.py",
         "evals/claim_verification/run.py",
@@ -140,7 +162,6 @@ def test_removed_packages_stay_removed():
         "tests/kit/planted.py",
         "docs/ARCHITECTURE.md",
         "docs/DECISIONS.md",
-        "docs/PHASE10_DECISIONS.md",
         "docs/schemas/audit_trace.schema.json",
         "docs/schemas/audited_decision.schema.json",
         "docs/schemas/feedback_result.schema.json",
@@ -156,6 +177,11 @@ def test_repository_layout(path):
     assert (ROOT / path).exists(), f"missing {path}"
 
 
+def test_no_per_phase_decision_logs():
+    """Design decisions live in docs/DECISIONS.md only, as short ADRs."""
+    assert not sorted((ROOT / "docs").glob("PHASE*_DECISIONS.md"))
+
+
 @pytest.mark.parametrize(
     "package",
     [
@@ -165,6 +191,8 @@ def test_repository_layout(path):
         "core.explain",
         "core.ledger",
         "core.feedback",
+        "core.review",
+        "core.corrections",
     ],
 )
 def test_audit_logic_never_loads_the_engine(package):

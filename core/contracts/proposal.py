@@ -12,6 +12,7 @@ from enum import StrEnum
 
 from pydantic import AwareDatetime, Field, JsonValue, model_validator
 
+from core.contracts.action import ProposedAction
 from core.contracts.common import (
     CaseId,
     ContentHash,
@@ -87,6 +88,14 @@ class DecisionProposal(Contract):
         default=(), description="Every evidence item the agent consulted (its bibliography)."
     )
     tool_calls: tuple[ToolCall, ...] = ()
+    action: ProposedAction | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description=(
+            "The concrete action the decision would carry out (a command, a file write), "
+            "if any; judged by action rules. Left out of the stored JSON when absent."
+        ),
+    )
     rationale: Rationale
     context: dict[str, JsonValue] = Field(
         default_factory=dict,

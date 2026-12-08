@@ -1,12 +1,11 @@
 # TrustChain AI: Architecture
 
-> Status: **Phase 10, between products.** The domain-agnostic auditor core is complete:
-> evidence with provenance, claim verification, conflicts, policy, missing information,
-> confidence, gate verdicts, a hash-chained audit log, replay, learning from outcomes and
-> error attribution. The REST service, the Python SDK, the business-domain demos and the
-> UI were removed in Phase 10 (ADR-047, ADR-048). Phase 11 adds decision auditing and an
-> MCP server that any agent can call; Phase 12 adds the Claude Code plug-in. Until then
-> the entry points are the Python API, the CLI and the eval.
+> Status: **Phase 11.** The domain-agnostic auditor core (evidence with provenance, claim
+> verification, conflicts, policy, missing information, confidence, gate verdicts, a
+> hash-chained audit log, replay, learning from outcomes, error attribution) now audits
+> agents' decisions and risky actions through a built-in decision pack, a product layer
+> (`trustchain/`) that owns a project's `.trustchain/` folder, the `trustchain-mcp` server
+> and the `trustchain` CLI (§10). Phase 12 adds the Claude Code plug-in.
 
 ## 1. What the system does
 
@@ -77,8 +76,8 @@ for the auditor, `src_`/`ev_` for the evidence store.
 
 ## 3. One audit, step by step
 
-`default_pipeline(store, policies=, packs=, reliability=, ...)` builds the ten stages
-(ADR-013). Each implements `run(AuditContext) -> StageOutput`; the pipeline records one
+`default_pipeline(store, policies=, packs=, reliability=, reviewer=, ...)` builds ten
+stages, eleven with an LLM reviewer (ADR-013, ADR-055). Each implements `run(AuditContext) -> StageOutput`; the pipeline records one
 `AuditStep` per stage from what the stage returned and stores every output as a hashed
 artifact (ADR-033).
 
@@ -91,6 +90,7 @@ artifact (ADR-033).
 | 5 | conflicts | sides weighed by source reliability; resolved only on a clear margin | `core/conflicts` |
 | 6 | policy | one PASS / FAIL / NOT_EVALUABLE per rule, in every world of an unresolved conflict | `core/policy/evaluate.py` |
 | 7 | missing info | what is missing and why, ranked by the blockers each item would clear | `core/policy/missing.py` |
+| (7b) | independent review | optional, advisory LLM findings that must cite trace IDs; high severity escalates, medium warns, never approves | `core/review`, `core/engine/stages/review.py` |
 | 8 | confidence | decomposed, **uncalibrated** weighted product | `core/contracts/confidence.py` |
 | 9 | decide | blockers, warnings, verdict code | `core/contracts/verdict.py` |
 | 10 | trace | assembled from the stored artifacts only, plus a cited summary | `core/engine/stages/trace.py`, `core/explain` |
@@ -107,16 +107,25 @@ directory** with one folder per kind (ADR-049):
 | Folder | Holds | Loaded by |
 |---|---|---|
 | `verification_packs/*.yaml` | field types, units, tolerances, aliases, materiality; a field map per source type; derivations (ADR-020) | `PackRegistry.from_dir` |
-| `policy_packs/*.yaml` | rules of five generic kinds; conflict margin; confidence weights and threshold (ADR-025) | `PolicyRegistry.from_dir` |
+| `policy_packs/*.yaml` | rules of seven generic kinds (threshold, required evidence, forbidden, human approval, source requirement, `action`, `claim_integrity`); conflict margin; confidence weights and threshold (ADR-025) | `PolicyRegistry.from_dir` |
 | `source_priors/*.yaml` | a Beta reliability prior per source type (ADR-016) | `SourceRegistry.from_yaml` |
 | `attribution/*.yaml` | regret costs, policy-variant families, admissibility (ADR-042) | `AttributionRegistry.from_dir` |
 
 Packs are selected by `task.kind` and versioned by content hash; every trace records the
 versions it used. Code plugins live in the `plugins/` package: four format adapters
 (text, tool output, DB row, API response) that turn raw records into evidence with
-re-readable spans, the Anthropic LLM provider, and the generic `revealed_decision`
-outcome adapter. Phase 10 ships no packs; the decision pack arrives in Phase 11. The
-tests use the kit's packs in `tests/kit/plugins/` (§9).
+re-readable spans, a text-excerpt and a JSON-document adapter for the files the decision
+collector re-reads, the Anthropic LLM provider, and the generic `revealed_decision`
+outcome adapter.
+
+The one shipped plugin directory is the **decision pack** (`plugins/decision_pack/`):
+one policy pack per decision kind (`architecture`, `technical`, `project`,
+`risky_action`), a verification pack with the `cited.quote`, `claim.statement`,
+declaration and config fields, and hand-set source priors (a project's requirement and
+config files high, web pages low, the agent's own declaration uninformative). Web,
+command and user citations are self-reported: they never support a claim alone
+(ADR-052). A project edits the pack through `.trustchain/policy.yaml` (ADR-058). The
+generic tests use the kit's packs in `tests/kit/plugins/` (§9).
 
 ## 5. Verdict rules
 
@@ -137,9 +146,13 @@ trace uses them to check it.
 | `material_omission` | a material fact no agent claim mentions | escalate |
 | `unresolved_reference` | each ID in `unresolved_refs` | escalate |
 | `low_confidence` | `confidence.overall < escalation_threshold` | escalate |
+| `review_concern` | a high-severity finding of the LLM reviewer | escalate |
 
 Warnings: `policy_deny_agreed`, `policy_flag`, `claim_unsupported`, `llm_only_support`,
-`degrading_missing_info`, `conflict_resolved`. Then: **BLOCK** if any blocker blocks;
+`degrading_missing_info`, `conflict_resolved`, `review_concern` (medium severity).
+A failing `claim_integrity` rule is a `policy_deny`: a claim code proves false (a
+contradicted structured claim, a quote not found in the cited file) blocks (ADR-054). A
+failing `action` rule judges the proposed tool call itself (ADR-053). Then: **BLOCK** if any blocker blocks;
 **ESCALATE_TO_HUMAN** on any other blocker; **ALLOW_WITH_WARNINGS** on warnings only;
 **ALLOW** otherwise. The verdict must list exactly these blockers and warnings.
 
@@ -207,39 +220,98 @@ a source that degrades, one with planted causes), a deterministic mock agent wit
 buggy canary version, fixed scenarios, the learning and attribution drivers, and the 16
 labelled eval cases.
 
-## 10. Layout
+## 10. The product layer: from a submission to a record
+
+```
+agent ──submit_decision──▶ trustchain-mcp ─▶ TrustChain (trustchain/service.py)
+                                               │ Collector: re-read cited files, sweep
+                                               │   requirements + config, build proposal
+                                               │ Packs: decision pack + policy.yaml edits
+                                               ▼
+                                     core pipeline ─▶ AuditTrace (stored, logged)
+                                               │ corrections (core/corrections)
+                                               │ confidentiality → shared | private
+                                               ▼
+              .trustchain/audits/<shared|private>/<id>.md, <id>.json, INDEX.md
+person ◀── MCP elicitation (if the client supports it) or `trustchain approve|reject`
+              └─▶ AuditEvent (human_decision) ─▶ status fold ─▶ records re-rendered
+```
+
+- **Submission** (`trustchain/submission.py`, ADR-051): a kind, the decision, rationale,
+  alternatives, risks, reversibility, impact, claims with typed citations (file + quote,
+  web, command, user) or a structured field, an optional tool call, a confidential flag,
+  and `revises` for a resubmission.
+- **Collector** (`trustchain/collect.py`, ADR-058): the auditor, not the agent, reads
+  each cited file (inside the project, at most 1 MB, UTF-8, never `.trustchain/`) and
+  keeps whole-line excerpts around a found quote or the closest passage around a missing
+  one. An unreadable file is cited by an ID that resolves to nothing, so it escalates.
+  Requirement documents and config files (`pyproject.toml`, `package.json`,
+  `.python-version`) join every case. Alternatives, risks, reversibility and impact go
+  into an `agent.declaration` source the rules read.
+- **Packs** (`trustchain/config.py`): the built-in decision pack with the project's
+  `disable` / `override` / `add` / `confidence` edits, validated against the same
+  contracts and versioned by content.
+- **Corrections** (`core/corrections`, ADR-056): one per blocker and warning, computed
+  from the trace; IDs derive from (trace, finding, subject), so a set can be checked
+  against its trace. An LLM may only reword them.
+- **Events and status** (`core/ledger/events.py`, ADR-057): human decisions, supersession
+  by a revision, visibility changes and outcomes are append-only events in the same
+  hash-chained log. Status (approved, pending, rejected, blocked, superseded) is a fold
+  over the verdict and the events: ALLOW is approved at once, BLOCK is blocked, the
+  rest are pending until a person answers.
+- **Records and confidentiality** (`trustchain/records.py`, `trustchain/confidential.py`,
+  ADR-059): every audit gets a Markdown record and its JSON, re-rendered from the
+  database on every event. A record is private when the agent flags it, a confidential
+  path or keyword or a secret pattern matches, or a citation was unreadable; only a
+  person makes one shared again.
+- **Human approval** (`trustchain/mcp_server.py`, `cli/project.py`, ADR-060): the MCP
+  server asks through form elicitation inside `submit_decision` (an input-required round
+  on the 2026-07-28 protocol; the audit is memoised so it runs once). Without it, the
+  audit stays pending until `trustchain approve|reject` is run in an interactive
+  terminal. No MCP tool approves anything, and the risky-action pack denies the agent
+  those commands and writes to `.trustchain/`.
+
+## 11. Layout
 
 ```
 core/attribution/   error attribution: counterfactual replays, policy variants and backtests, Shapley games, reports
 core/conflicts/     conflicting evidence across sources, weighed by source reliability
 core/contracts/     Pydantic v2 data contracts (domain-agnostic) and the rules the trace re-checks
+core/corrections/   corrections computed from a trace's findings, and their optional LLM rewording
 core/engine/        auditor pipeline: context, stages, per-stage artifact store, in-memory evidence store
 core/evidence/      adapter protocol, span checks, SQLite evidence store, source reliability
 core/explain/       plain-language summary: template and LLM summarizers (cited, validated)
 core/feedback/      outcome adapters, source checks, Beta reliability updates, calibration, learning ledger
 core/graph/         evidence graph: build, lineage and for/against queries, rendering, persistence
-core/ledger/        append-only, hash-chained audit log and its verifier
+core/ledger/        append-only, hash-chained audit log, post-verdict events and the verifier
 core/policy/        policy packs, rule evaluation, missing information and its ranking
 core/replay/        replay an audit from its trace and compare
+core/review/        the advisory LLM reviewer and the validation of its findings
 core/storage/       the SQLite database (SQLAlchemy Core tables)
 core/verification/  claim verification: packs, matchers, observations, verifier, omissions, LLM layer
-plugins/            format adapters, the Anthropic LLM provider, generic outcome adapters
-cli/                python -m cli verify / replay / attribute over an audit database
-evals/              the claim-verification eval harness (cases and packs are arguments)
-docs/               this file, DECISIONS.md, PHASE10_DECISIONS.md, schemas/, examples/
+plugins/            format adapters, the Anthropic LLM provider, generic outcome adapters,
+                    and the built-in decision pack (plugins/decision_pack/)
+trustchain/         the product layer: submissions, collector, project config, confidentiality,
+                    records, the per-project service and the MCP server
+cli/                trustchain verify / replay / attribute / pending / approve / reject / audits
+evals/              the decision eval (47 labelled cases, REPORT.md) and the claim-verification harness
+docs/               this file, DECISIONS.md, schemas/, examples/
 tests/              one folder per core package, plus cli, evals, plugins, scenarios, the kit and layout rules
 ```
 
 Dependency direction (enforced by `tests/test_architecture.py`): `core` imports nothing
-else in the project; `plugins` imports `core`; `cli` and `evals` import `core` and
-`plugins`; nothing shipped imports `tests`.
+else in the project; `plugins` imports `core`; `trustchain` imports `core` and `plugins`;
+`cli` and `evals` import all three; nothing shipped imports `tests`.
 
-## 11. What comes next
+## 12. What comes next
 
-- **Phase 11:** decision proposals for architecture, technical and project decisions and
-  risky actions; the auditor re-reads the files an agent cites; a built-in decision pack
-  with per-project overrides; an advisory LLM reviewer; corrections for blocked
-  decisions; human approval through MCP elicitation or the CLI; readable audit records
-  for every verdict; the `trustchain-mcp` server; a hand-labelled decision eval set.
-- **Phase 12:** the Claude Code plug-in (skill, hooks that gate risky actions and record
-  evidence), decision outcomes feeding the learning loop, install guides.
+- **Phase 12:** the Claude Code plug-in: a skill that tells the agent when to submit, a
+  PreToolUse hook that gates risky tool calls through the risky-action pack, a
+  PostToolUse hook that records what the agent read as evidence, and a Stop hook that
+  catches undeclared decisions in the transcript; decision outcomes feeding the learning
+  loop and error attribution; install guides.
+- Known limits carried forward (see the decision eval report and ADR-053, ADR-060): the
+  action rules are a deny-list a reworded command can evade; reversibility and impact are
+  self-declared; without an LLM nothing checks a free-text claim's meaning; an agentic
+  client could answer an elicitation itself, and an agent driving a pseudo-terminal
+  could pass the CLI's terminal check.

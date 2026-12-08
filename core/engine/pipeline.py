@@ -55,6 +55,7 @@ from core.engine.store import EvidenceStore
 from core.evidence.reliability import SourceRegistry
 from core.explain import Summarizer
 from core.policy.pack import PolicyPack, PolicyRegistry
+from core.review import LLMReviewer
 from core.verification.freetext import FreeTextVerifier
 from core.verification.pack import PackRegistry, VerificationPack
 
@@ -119,6 +120,7 @@ def component_versions(stages: Sequence[Stage], policy_pack: str) -> ComponentVe
         verifier=tag(StepKind.VERIFY_CLAIMS),
         confidence=tag(StepKind.ASSESS_CONFIDENCE),
         llm=getattr(by_kind.get(StepKind.VERIFY_CLAIMS), "component_tag", None),
+        reviewer=getattr(by_kind.get(StepKind.REVIEW), "component_tag", None),
         summarizer=getattr(stages[-1], "summarizer_tag", None) if stages else None,
     )
 
@@ -301,6 +303,7 @@ def default_pipeline(
     reliability: SourceRegistry | None = None,
     free_text: FreeTextVerifier | None = None,
     summarizer: Summarizer | None = None,
+    reviewer: LLMReviewer | None = None,
     clock: Callable[[], datetime] = _utcnow,
     artifacts: ArtifactStore | None = None,
 ) -> AuditPipeline:
@@ -308,9 +311,10 @@ def default_pipeline(
     field maps or derivations; without ``free_text`` it has no Layer 2; without
     ``policies`` (or fixed ``policy_rules``) there are no rules; without ``reliability``
     every source weighs the same, so no conflict can be resolved; without ``summarizer``
-    the plain-language summary comes from the template."""
+    the plain-language summary comes from the template; without ``reviewer`` there is no
+    review step (ADR-055)."""
     return AuditPipeline(
-        default_stages(free_text=free_text, summarizer=summarizer),
+        default_stages(free_text=free_text, summarizer=summarizer, reviewer=reviewer),
         store,
         policy_rules=policy_rules,
         policy_pack=policy_pack,

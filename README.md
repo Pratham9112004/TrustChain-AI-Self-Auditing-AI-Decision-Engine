@@ -13,22 +13,26 @@ Every verdict carries a plain-language summary whose sentences cite the trace, c
 by code. The core knows no kind of decision; packs of rules and field maps are data
 supplied by the deployment.
 
-**Status: Phase 10.** TrustChain is becoming a plug-in that any agent can carry (Claude
-Code, Cursor, VS Code, Claude Desktop) through an MCP server. Phase 10 removed the REST
-service, the Python SDK, the business-domain demos and the UI, and kept the auditor core
-with all six deliverables. Phase 11 adds decision auditing and the MCP server; Phase 12
-the Claude Code plug-in. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
-[docs/DECISIONS.md](docs/DECISIONS.md) and [docs/PHASE10_DECISIONS.md](docs/PHASE10_DECISIONS.md).
+**Status: Phase 11.** TrustChain is a plug-in that any MCP-capable agent can carry
+(Claude Code, Cursor, VS Code, Claude Desktop). The agent submits its important
+decisions (architecture, technical, project) and risky actions to the `trustchain-mcp`
+server; the auditor re-reads what the agent cites, applies a built-in decision pack plus
+the project's own `.trustchain/policy.yaml`, and answers with a verdict, a readable
+audit record and, for a blocked decision, concrete corrections. A person approves or
+rejects a held decision through the client's own prompt (MCP elicitation) or the
+`trustchain approve|reject` command; the agent cannot answer for them. Phase 12 adds the
+Claude Code hooks and skill. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
+[docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Deliverables
 
 | # | Deliverable | Status |
 |---|-------------|--------|
-| 1 | Decision engine (ALLOW / ALLOW_WITH_WARNINGS / ESCALATE_TO_HUMAN / BLOCK) | ✅ Ten-stage pipeline (`core/engine`). Claim verification (`core/verification`): every claim SUPPORTED / CONTRADICTED / UNSUPPORTED with a coded reason, layer and method; field maps, tolerances, units, aliases, recomputed derivations; LLM entailment with validated verbatim quotes (MockLLM by default, `AnthropicProvider` optional); omitted material facts. Policy packs with five generic rule kinds; conflicts weighed by source reliability and resolved only on a clear margin; missing information ranked by the blockers it would clear. Verdict rules: a violated hard rule blocks, any other blocker escalates. Blockers, warnings and the code are recomputed by the trace. Measured on 65 labelled claims (`make eval`). |
+| 1 | Decision engine (ALLOW / ALLOW_WITH_WARNINGS / ESCALATE_TO_HUMAN / BLOCK) | ✅ A pipeline of ten stages, eleven with the reviewer (`core/engine`). Claim verification (`core/verification`): every claim SUPPORTED / CONTRADICTED / UNSUPPORTED with a coded reason, layer and method; quotes the agent cites are re-read from the file by code, and self-reported sources (web, command output, user statements) never support a claim alone. Policy packs with seven generic rule kinds, including `action` rules that match the tool call itself (`rm -rf`, force-push, secrets in writes) and `claim_integrity` rules that block a claim code proves false. A built-in decision pack (`plugins/decision_pack`) with per-project overrides. An optional, severity-tiered LLM reviewer that can escalate but never approve or clear a blocker. Corrections for held and blocked decisions computed from findings (`core/corrections`). Measured on 47 hand-labelled decisions (`make eval-decisions`) and 65 labelled claims (`make eval`). |
 | 2 | Evidence graph | ✅ NetworkX graph of every audit (`core/graph`): `supports` / `contradicts` only from auditor findings, never from agent citations; claim lineage down to the re-read raw bytes; evidence for and against; persisted to SQLite. Four format adapters with span provenance (`plugins/adapters`). |
 | 3 | Confidence mechanism | ✅ Decomposed and labelled **uncalibrated** (`core/contracts/confidence.py`): claim support, source reliability, optional agreement over re-runs, conflict, completeness, soft-rule flags, as a weighted product the trace recomputes. Calibrated from outcomes on a rolling window (Platt, then isotonic, shrunk to the base rate), attached as advisory. |
-| 4 | Audit trail | ✅ A validated `AuditTrace` (JSON Schema + Pydantic) assembled only from per-stage stored artifacts; a cited plain-language summary; an append-only, hash-chained audit log (`python -m cli verify`); replay from a trace with version checks and cached LLM answers (`python -m cli replay`). |
-| 5 | Outcome feedback | ✅ Outcomes read by outcome adapters and linked to their audit, predicted next to actual; revealed facts checked against the auditor's observations; source reliability as a Beta posterior with forgetting; a self-recomputing learning ledger. A seeded run shows a degrading source caught and calibration error falling (`tests/feedback/test_longitudinal.py`). Decision outcomes from agents arrive in Phase 12. |
+| 4 | Audit trail | ✅ A validated `AuditTrace` (JSON Schema + Pydantic) assembled only from per-stage stored artifacts; a cited plain-language summary; a readable `.md` record and its `.json` trace for **every** audit, listed in `INDEX.md` and updated by human answers, revisions and outcomes; shared or private by confidentiality rules (private when unsure); an append-only, hash-chained audit log over traces and events (`trustchain verify`); replay with version checks and cached LLM answers (`trustchain replay`). |
+| 5 | Outcome feedback | ✅ Outcomes read by outcome adapters and linked to their audit, predicted next to actual; revealed facts checked against the auditor's observations; source reliability as a Beta posterior with forgetting; a self-recomputing learning ledger. A seeded run shows a degrading source caught and calibration error falling (`tests/feedback/test_longitudinal.py`). Agents report decision outcomes through the MCP `report_outcome` tool, recorded on the audit; feeding them to the learning loop is wired in Phase 12. |
 | 6 | Error attribution | ✅ Every judged audit with regret is attributed to the brief's seven causes by counterfactual replays and exact Shapley shares (`core/attribution`), in truth or production mode, aggregated by cause, source and agent with recommendations that are never applied automatically (`python -m cli attribute`). Planted-cause probes recover their cause (`tests/attribution/test_planted_run.py`). |
 
 ## Quickstart
@@ -42,6 +46,86 @@ uv run pytest                                         # make test
 uv run ruff check . && uv run ruff format --check .   # make lint
 uv run python -m core.contracts.export_schema         # make schema
 ```
+
+### Connect an agent (MCP)
+
+`uv sync` installs two commands (run them with `uv run` or from the activated venv):
+`trustchain-mcp`, the MCP server over stdio, and `trustchain`, the CLI. Register the
+server with your agent, for example in a project's `.mcp.json` (Claude Code) or the
+client's MCP settings:
+
+```json
+{
+  "mcpServers": {
+    "trustchain": {
+      "command": "uv",
+      "args": ["run", "--project", "/path/to/trustchain", "trustchain-mcp", "--project", "."]
+    }
+  }
+}
+```
+
+The project directory is `--project`, else `TRUSTCHAIN_PROJECT`, else
+`CLAUDE_PROJECT_DIR`, else the working directory. The server creates `.trustchain/` there
+on first use. Its tools:
+
+| Tool | What it does |
+|---|---|
+| `submit_decision` | audit a decision or risky action; returns the verdict, whether the agent may proceed, the readable audit, corrections and the record path. When the audit needs a person and the client supports form elicitation, the client asks the person before the tool returns. |
+| `decision_status` | the current status of an audit: approved, pending, rejected, blocked or superseded |
+| `get_audit` | the readable audit record |
+| `list_audits` | recent audits, optionally by status |
+| `report_outcome` | what actually happened after the decision, recorded on the audit |
+| `mark_confidential` | move an audit's record to the private folder (the agent can never make one less private) |
+
+A submission names its `kind` (`architecture`, `technical`, `project` or
+`risky_action`), the decision, the rationale, the alternatives and risks considered,
+reversibility, impact, and its claims. Each claim may cite a file and a verbatim quote
+(re-read by the auditor), a web page, a command's output or something the user said
+(recorded as self-reported), or state a structured field such as `python.requires`,
+which the auditor reads from the project's own config. A `risky_action` carries the tool
+call (`tool`, `command`, `paths`, `content`). To fix a held or blocked decision the agent
+resubmits with `revises` set to the old audit id.
+
+### The person's side (CLI)
+
+```bash
+trustchain pending                      # audits waiting for a person
+trustchain audits show trc_1a2b3c4d       # the readable record (the full id or a unique prefix of 8+ chars)
+trustchain approve trc_1a2b3c4d           # needs a terminal; type the id's last 6 chars to confirm
+trustchain reject  trc_1a2b3c4d
+trustchain audits list [--status pending]
+trustchain audits share|unshare trc_1a2b3c4d
+trustchain verify                       # check the hash-chained log of this project
+```
+
+Every audit, whatever its verdict, gets `.trustchain/audits/<shared|private>/<id>.md`
+and `<id>.json`, listed in that folder's `INDEX.md`. `.trustchain/.gitignore` keeps the
+database and the private folder out of git; TrustChain never commits anything itself.
+
+### Project policy
+
+`.trustchain/policy.yaml` is optional and starts as a commented template:
+
+```yaml
+requirements: [README.md, docs/requirements*]   # files swept into every audit
+confidential:
+  paths: ["finance/*"]        # audits citing or touching these stay private
+  keywords: [acquisition]     # ...or mentioning these words
+llm: {provider: anthropic, model: claude-sonnet-5-5, verify: true, review: true}
+packs:
+  architecture:
+    disable: [rule_architecture.risks_named]
+    override:
+      rule_architecture.high_impact_needs_a_person: {on_fail: flag, severity: soft}
+```
+
+Packs are `architecture`, `technical`, `project` and `risky_action`; `add` appends
+rules and `confidence` changes the weights. Hard rules change only by editing this file.
+Without an `llm` section (or without `ANTHROPIC_API_KEY`) the auditor runs with the
+offline `MockLLM`: free-text claims stay UNSUPPORTED and there is no reviewer.
+
+### The core as a library
 
 Audit a proposal that cites a document, and trace a claim back to the raw text:
 
@@ -99,13 +183,25 @@ trace = AuditTrace.model_validate_json(Path("docs/examples/audit_trace.example.j
 print(trace.verdict.code, [b.key for b in trace.verdict.blockers], trace.summary.text)
 ```
 
-Operator commands over an audit database:
+Operator commands over an audit database (`--project DIR` instead of `--db` works on a
+project's `.trustchain/`):
 
 ```bash
-uv run python -m cli verify --db audit.db                 # add --expect-head sha256:... to catch truncation
-uv run python -m cli replay --db audit.db --all --plugins DIR
-uv run python -m cli attribute --db audit.db --all --save --report --plugins DIR
+trustchain verify --db audit.db                 # add --expect-head sha256:... to catch truncation
+trustchain replay --db audit.db --all --plugins DIR
+trustchain attribute --db audit.db --all --save --report --plugins DIR
 ```
+
+The decision eval (47 hand-labelled decisions and actions run through the real decision
+pack; the report is committed and a test checks it is current):
+
+```bash
+make eval-decisions   # or: uv run python -m evals.decision_audit --report evals/decision_audit/REPORT.md
+```
+
+It reports 39/47 correct (83%), 9/9 BLOCK precision and 9/11 BLOCK recall. The 5 cases
+it auto-approves wrongly are all labelled known limits (e.g. a deny-list evaded by
+rewording, a self-declared "reversible"); see [the report](evals/decision_audit/REPORT.md).
 
 The claim-verification eval (65 labelled claims in the test kit's two decision kinds):
 
@@ -133,6 +229,10 @@ uv run pytest --cov --cov-report=term-missing   # with line+branch coverage (mak
 - The generic tests run against `tests/kit/`, a synthetic decision kit with packs,
   seeded worlds, a mock agent and fixed scenarios; the statistical checks (learning,
   attribution) run on seeded, shortened worlds with pre-registered bars.
+- The built-in decision pack is tested through the real product layer: the MCP server
+  in memory and over stdio (a client process talking to `trustchain-mcp`, elicitation
+  included), the CLI's approval commands, and the decision eval report, which a test
+  regenerates and compares with the committed one.
 
 ## Layout
 
@@ -140,8 +240,11 @@ uv run pytest --cov --cov-report=term-missing   # with line+branch coverage (mak
 core/       the auditor: contracts, pipeline, evidence, verification, conflicts, policy, confidence,
             summary, graph, audit log, replay, storage, outcome feedback, error attribution
 plugins/    format adapters, the Anthropic LLM provider, generic outcome adapters
-cli/        python -m cli verify / replay / attribute
-evals/      the claim-verification eval harness
-docs/       architecture, ADRs, the Phase 10 decision log, JSON Schemas, examples
+plugins/decision_pack/  the built-in decision pack: policy, verification and source-prior YAML
+trustchain/ the product layer: submissions, evidence collection, confidentiality, records,
+            the per-project service and the MCP server
+cli/        trustchain verify / replay / attribute / pending / approve / reject / audits
+evals/      the decision eval (cases + report) and the claim-verification eval harness
+docs/       architecture, ADRs, JSON Schemas, examples
 tests/      tests per package, scenarios, and the synthetic test kit (tests/kit/)
 ```

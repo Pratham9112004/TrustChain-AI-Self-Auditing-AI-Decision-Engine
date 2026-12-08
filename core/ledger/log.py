@@ -1,7 +1,7 @@
 """The append-only, hash-chained audit log (ADR-035).
 
-Every trace, outcome, feedback record, learning-ledger update and error attribution
-stored in the audit database gets one log entry, written in the
+Every trace, outcome, feedback record, learning-ledger update, error attribution and
+audit event stored in the audit database gets one log entry, written in the
 same transaction as the record. An entry holds the hash of the record's exact stored
 bytes (``payload_hash``) and the hash of the entry before it (``prev_hash``); its own
 ``entry_hash`` covers all of that. So:
@@ -28,6 +28,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import Connection, func, insert, select
 
 from core.contracts import (
+    AuditEvent,
     AuditTrace,
     ErrorAttribution,
     FeedbackRecord,
@@ -49,6 +50,7 @@ class EntryKind(StrEnum):
     FEEDBACK = "feedback"  # ref_id: feedback id; payload: feedback.json
     LEARNING = "learning"  # ref_id: ledger entry id; payload: learning_ledger.json
     ATTRIBUTION = "attribution"  # ref_id: attribution id; payload: attributions.json
+    EVENT = "event"  # ref_id: audit event id; payload: audit_events.json
 
 
 #: The stored model of each entry kind, re-validated by ``verify_log``.
@@ -58,6 +60,7 @@ MODELS: dict[str, type[BaseModel]] = {
     EntryKind.FEEDBACK.value: FeedbackRecord,
     EntryKind.LEARNING.value: LedgerEntry,
     EntryKind.ATTRIBUTION.value: ErrorAttribution,
+    EntryKind.EVENT.value: AuditEvent,
 }
 
 
@@ -219,6 +222,10 @@ def verify_log(db: Database, expect_head: str | None = None) -> LogReport:
                 r.id: r.json
                 for r in conn.execute(select(t.attributions.c.id, t.attributions.c.json))
             },
+            EntryKind.EVENT.value: {
+                r.id: r.json
+                for r in conn.execute(select(t.audit_events.c.id, t.audit_events.c.json))
+            },
         }
     logged: dict[tuple[str, str], int] = {}
     for e in entries:
@@ -241,6 +248,7 @@ def verify_log(db: Database, expect_head: str | None = None) -> LogReport:
             if problem:
                 fail(e.seq, f"seq {e.seq}: stored {e.kind} {e.ref_id} is invalid: {problem}")
     errors += _feedback_column_errors(db)
+    errors += _event_column_errors(db)
     for kind, rows in stored.items():
         for ref in sorted(rows):
             if (kind, ref) not in logged:
@@ -289,6 +297,30 @@ def _feedback_column_errors(db: Database) -> list[str]:
             correct,
         ):
             errors.append(f"feedback {r.id}: lookup columns disagree with the stored record")
+    return errors
+
+
+def _event_column_errors(db: Database) -> list[str]:
+    """An event's lookup columns (which audit, its position, its kind) decide an audit's
+    status, so they must agree with the logged JSON."""
+    errors: list[str] = []
+    with db.engine.connect() as conn:
+        rows = conn.execute(
+            select(
+                t.audit_events.c.id,
+                t.audit_events.c.trace_id,
+                t.audit_events.c.seq,
+                t.audit_events.c.kind,
+                t.audit_events.c.json,
+            )
+        ).all()
+    for r in rows:
+        try:
+            ev = AuditEvent.model_validate_json(r.json)
+        except ValidationError:
+            continue  # reported by the payload check
+        if (r.id, r.trace_id, r.seq, r.kind) != (ev.id, ev.trace_id, ev.seq, ev.body.kind):
+            errors.append(f"event {r.id}: lookup columns disagree with the stored record")
     return errors
 
 

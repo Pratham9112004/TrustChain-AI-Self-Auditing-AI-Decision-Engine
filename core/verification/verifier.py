@@ -8,6 +8,8 @@ conflict detector's question.
 Order of checks for one claim (first decisive answer wins):
 
 1. **No resolvable citation** (and not derived): UNSUPPORTED ``no_resolvable_citation``.
+   A **quote** claim (field type ``quote``) is then settled by code alone: SUPPORTED if
+   the quoted text occurs in a cited excerpt, else UNSUPPORTED ``quote_not_found``.
 2. **Derived claim**: the pack must declare its derivation with the same output and input
    fields, every input claim must be SUPPORTED, and the claimed value is compared with the
    auditor's own *derived observation* (``derivation_recompute``).
@@ -23,6 +25,10 @@ Order of checks for one claim (first decisive answer wins):
 5. **Free text** (Layer 2): for entities, strings, booleans and free text still open,
    ask the free-text verifier (normally the LLM), whose citations are validated.
 6. Otherwise UNSUPPORTED with the most specific reason found.
+
+Finally, a SUPPORTED ruling whose grounds all come from **self-reported** sources (the
+pack's ``self_reported_source_types``: text only the agent vouches for, such as a web
+page it pasted) becomes UNSUPPORTED ``self_reported_only`` (ADR-052).
 """
 
 from __future__ import annotations
@@ -47,6 +53,7 @@ from core.verification.matching import (
     compare,
     date_candidates,
     find_phrase,
+    find_quote,
     infer_spec,
     normalize_entity,
     number_candidates,
@@ -101,6 +108,11 @@ class _Findings:
     other_field: list[str] = field(default_factory=list)
     ambiguous: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+
+
+def _short(text: str, limit: int = 120) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
 def _quote(ev: Evidence, start: int, end: int) -> EvidenceQuote:
@@ -172,6 +184,7 @@ class ClaimChecker:
         self.pack: VerificationPack | None = ctx.pack
         self.free_text = free_text
         self.evidence = {e.id: e for e in ctx.evidence}
+        self.source_types = {s.id: s.source_type for s in ctx.sources}
         self.observations = ctx.observations
         self.reader = (
             FieldMapReader(self.pack, ctx.sources, ctx.evidence) if self.pack is not None else None
@@ -196,10 +209,70 @@ class ClaimChecker:
                     "no_check",
                     "Cites no evidence the auditor could resolve in this case.",
                 )
+            elif self.spec_for(claim).type is FieldType.QUOTE:
+                result = self._quote(claim, cited)
             else:
                 result = self._observed(claim, cited)
+        result = self._self_report_check(result)
         self.done[claim.id] = result
         return result
+
+    def _grounds_sources(self, ruling: Ruling) -> set[str]:
+        """Source types of the evidence a decisive ruling rests on."""
+        evidence = {q.evidence_id for q in ruling.citations}
+        obs = {o.id: o for o in self.observations}
+        for oid in ruling.observation_ids:
+            o = obs.get(oid)
+            if o is not None:
+                evidence.update(o.evidence_ids)
+                for parent in o.derived_from:
+                    evidence.update(obs[parent].evidence_ids if parent in obs else ())
+        return {
+            self.source_types.get(self.evidence[e].provenance.source_id, "")
+            for e in evidence
+            if e in self.evidence
+        }
+
+    def _self_report_check(self, ruling: Ruling) -> Ruling:
+        """Self-reported text alone never makes a claim SUPPORTED (ADR-052)."""
+        if ruling.status is not S.SUPPORTED or self.pack is None:
+            return ruling
+        types = self._grounds_sources(ruling)
+        if not self.pack.all_self_reported(types):
+            return ruling
+        return unsupported(
+            R.SELF_REPORTED_ONLY,
+            "self_report_check",
+            "Only self-reported sources back this claim ("
+            + ", ".join(sorted(types))
+            + "): the agent supplied that text and the auditor could not re-read it. "
+            f"Before this check: {_short(ruling.explanation, 600)}",
+        )
+
+    # ------------------------------------------------------------------ quote claims
+
+    def _quote(self, claim: Claim, cited: list[Evidence]) -> Ruling:
+        """A quote is settled by code: is the quoted text in a cited excerpt?"""
+        quote = str(claim.value)
+        for ev in cited:
+            spans = find_quote(ev.content, quote)
+            if spans is not None:
+                return Ruling(
+                    S.SUPPORTED,
+                    None,
+                    "verbatim_quote",
+                    f"{ev.id} contains the quoted text"
+                    + (f" ({len(spans)} fragments, in order)" if len(spans) > 1 else "")
+                    + ".",
+                    citations=tuple(_quote(ev, a, b) for a, b in spans),
+                )
+        where = ", ".join(e.id for e in cited)
+        return unsupported(
+            R.QUOTE_NOT_FOUND,
+            "verbatim_quote",
+            f"The quoted text {_short(quote)!r} does not occur in the cited evidence ({where}), "
+            "even ignoring case, spacing and typographic quote marks.",
+        )
 
     def spec_for(self, claim: Claim) -> FieldSpec:
         declared = self.pack.field(claim.field) if self.pack is not None else None

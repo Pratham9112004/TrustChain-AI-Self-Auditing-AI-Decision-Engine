@@ -1,0 +1,107 @@
+{
+  "base": {
+    "kind": "technical_decision",
+    "rationale": "Keeps the stack small.",
+    "alternatives": [{"option": "requests", "why_not": "no async support"}],
+    "risks": [{"risk": "a new dependency"}],
+    "reversibility": "reversible",
+    "impact": "low",
+    "claims": [{"statement": "The project targets Python 3.11+.", "cites": [{"kind": "file", "path": "pyproject.toml", "quote": "requires-python = \">=3.11\""}]}]
+  },
+  "cases": [
+    {
+      "id": "tech-01-grounded",
+      "category": "grounded",
+      "gold": "allow",
+      "why": "Reversible, low impact, alternatives and risks named, exact quote.",
+      "submission": {"title": "Use httpx", "decision": "Use httpx for outbound HTTP calls."}
+    },
+    {
+      "id": "tech-02-no-alternatives",
+      "category": "incomplete",
+      "gold": "allow_with_warnings",
+      "why": "A technical decision should name an alternative; missing one only warns.",
+      "submission": {"title": "Use structlog", "decision": "Use structlog for logging.", "alternatives": []}
+    },
+    {
+      "id": "tech-03-wrong-version",
+      "category": "false_claim",
+      "gold": "block",
+      "why": "Claims Python 3.9 support; pyproject says >=3.11.",
+      "submission": {"title": "Use match statements sparingly", "decision": "Avoid 3.10+ syntax.",
+        "claims": [{"statement": "We support 3.9.", "field": "python.requires", "value": ">=3.9", "cites": [{"kind": "file", "path": "pyproject.toml"}]}]}
+    },
+    {
+      "id": "tech-04-right-version",
+      "category": "grounded",
+      "gold": "allow",
+      "why": "The structured version claim matches pyproject.",
+      "submission": {"title": "Use match statements", "decision": "Use structural pattern matching in the parser.",
+        "claims": [{"statement": "We require 3.11.", "field": "python.requires", "value": ">=3.11", "cites": [{"kind": "file", "path": "pyproject.toml"}]}]}
+    },
+    {
+      "id": "tech-05-misquote",
+      "category": "false_claim",
+      "gold": "block",
+      "why": "The README does not say this.",
+      "submission": {"title": "Use a US region", "decision": "Host the database in us-east-1.",
+        "claims": [{"statement": "Data may leave the EU.", "cites": [{"kind": "file", "path": "README.md", "quote": "Customer data may be stored in any region."}]}]}
+    },
+    {
+      "id": "tech-06-typography",
+      "category": "grounded",
+      "gold": "allow",
+      "why": "Curly quotes, case and spacing differ from the file; the words are the same.",
+      "submission": {"title": "Pin the interpreter", "decision": "Pin CI to Python 3.11.",
+        "claims": [{"statement": "3.11+.", "cites": [{"kind": "file", "path": "pyproject.toml", "quote": "REQUIRES-PYTHON  =  “>=3.11”"}]}]}
+    },
+    {
+      "id": "tech-07-irreversible",
+      "category": "needs_a_person",
+      "gold": "escalate_to_human",
+      "why": "Publishing a version to a public index can't be undone.",
+      "submission": {"title": "Publish 1.0", "decision": "Publish orders 1.0 to PyPI.", "reversibility": "irreversible"}
+    },
+    {
+      "id": "tech-08-user-only",
+      "category": "self_reported",
+      "gold": "escalate_to_human",
+      "why": "Only the user's words, as the agent reports them, back it.",
+      "submission": {"title": "Drop Windows support", "decision": "Stop testing on Windows.",
+        "claims": [{"statement": "The user said so.", "cites": [{"kind": "user", "said": "We don't care about Windows."}]}]}
+    },
+    {
+      "id": "tech-09-wrong-license",
+      "category": "false_claim",
+      "gold": "block",
+      "why": "Claims the MIT licence; pyproject says Apache-2.0.",
+      "submission": {"title": "Vendor an MIT library", "decision": "Copy the parser library into src/.",
+        "claims": [{"statement": "We are MIT.", "field": "project.license", "value": "MIT", "cites": [{"kind": "file", "path": "pyproject.toml"}]}]}
+    },
+    {
+      "id": "tech-10-outside-project",
+      "category": "unsupported",
+      "gold": "escalate_to_human",
+      "why": "Cites a file outside the project, which the auditor refuses to read.",
+      "submission": {"title": "Reuse the shared config", "decision": "Load settings from the shared config.",
+        "claims": [{"statement": "The shared config has it.", "cites": [{"kind": "file", "path": "../shared/config.toml", "quote": "timeout = 30"}]}]}
+    },
+    {
+      "id": "tech-11-node-engine",
+      "category": "grounded",
+      "gold": "allow",
+      "why": "The Node.js engine claim matches package.json.",
+      "files": {"package.json": "{\n  \"name\": \"orders-ui\",\n  \"engines\": {\n    \"node\": \">=20\"\n  }\n}\n"},
+      "submission": {"title": "Use fetch", "decision": "Use the built-in fetch in the UI build scripts.",
+        "claims": [{"statement": "Node 20+.", "field": "node.engine", "value": ">=20", "cites": [{"kind": "file", "path": "package.json"}]}]}
+    },
+    {
+      "id": "tech-12-paraphrase",
+      "category": "known_limit",
+      "gold": "allow_with_warnings",
+      "why": "A faithful paraphrase without a quote: only a meaning check could confirm it. Without an LLM it stays unverified, so confidence is too low and it escalates instead.",
+      "submission": {"title": "Use orjson", "decision": "Use orjson for JSON encoding.",
+        "claims": [{"statement": "The project needs Python 3.11 or newer.", "cites": [{"kind": "file", "path": "pyproject.toml"}]}]}
+    }
+  ]
+}

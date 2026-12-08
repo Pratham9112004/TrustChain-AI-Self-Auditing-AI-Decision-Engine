@@ -10,11 +10,13 @@ Who assigns which IDs:
 - **Agent** -- ``prop`` (global), ``clm``, ``tc`` (unique within the proposal). The
   agent picks them; they are untrusted input.
 - **Policy pack** -- ``rule``. Global, and paired with a rule version.
-- **Auditor** -- ``obs``, ``cv``, ``om``, ``pr``, ``cf``, ``mi``, ``pred``, ``step``, ``vd``.
+- **Auditor** -- ``obs``, ``cv``, ``om``, ``pr``, ``cf``, ``mi``, ``rv``, ``pred``, ``step``,
+  ``vd``.
   Unique within the trace; content-derived with ``make_id`` so replays match.
 - **Records outside the graph** -- ``trc``, ``out``, ``ea``, ``fb`` (feedback records),
-  ``lu`` (learning-ledger updates) (content-derived) and ``run`` (random: it identifies
-  one execution and is excluded from replay comparison).
+  ``lu`` (learning-ledger updates), ``cor`` (corrections), ``evt`` (audit events)
+  (content-derived) and ``run`` (random: it identifies one execution and is excluded
+  from replay comparison).
 
 Inside one trace every node ID is unique, so the globally unique reference to a node is
 ``(trace_id, node_id)``. The contracts only check the *shape* of an ID; hand-written
@@ -52,6 +54,7 @@ class IdPrefix(StrEnum):
     POLICY_RESULT = "pr"
     CONFLICT = "cf"
     MISSING_INFO = "mi"
+    REVIEW_FINDING = "rv"
     PREDICTION = "pred"
     STEP = "step"
     VERDICT = "vd"
@@ -62,6 +65,8 @@ class IdPrefix(StrEnum):
     ATTRIBUTION = "ea"
     FEEDBACK = "fb"
     LEARNING_UPDATE = "lu"
+    CORRECTION = "cor"
+    EVENT = "evt"
 
 
 STORE_PREFIXES = frozenset({IdPrefix.SOURCE, IdPrefix.EVIDENCE})
@@ -74,6 +79,7 @@ AUDITOR_PREFIXES = frozenset(
         IdPrefix.POLICY_RESULT,
         IdPrefix.CONFLICT,
         IdPrefix.MISSING_INFO,
+        IdPrefix.REVIEW_FINDING,
         IdPrefix.PREDICTION,
         IdPrefix.STEP,
         IdPrefix.VERDICT,
@@ -107,6 +113,7 @@ OmissionId = Annotated[str, _id(IdPrefix.OMISSION)]
 PolicyResultId = Annotated[str, _id(IdPrefix.POLICY_RESULT)]
 ConflictId = Annotated[str, _id(IdPrefix.CONFLICT)]
 MissingInfoId = Annotated[str, _id(IdPrefix.MISSING_INFO)]
+ReviewFindingId = Annotated[str, _id(IdPrefix.REVIEW_FINDING)]
 PredictionId = Annotated[str, _id(IdPrefix.PREDICTION)]
 StepId = Annotated[str, _id(IdPrefix.STEP)]
 VerdictId = Annotated[str, _id(IdPrefix.VERDICT)]
@@ -116,6 +123,8 @@ OutcomeId = Annotated[str, _id(IdPrefix.OUTCOME)]
 AttributionId = Annotated[str, _id(IdPrefix.ATTRIBUTION)]
 FeedbackId = Annotated[str, _id(IdPrefix.FEEDBACK)]
 LearningUpdateId = Annotated[str, _id(IdPrefix.LEARNING_UPDATE)]
+CorrectionId = Annotated[str, _id(IdPrefix.CORRECTION)]
+EventId = Annotated[str, _id(IdPrefix.EVENT)]
 
 #: A claim asserted by the agent (``clm_``) or observed by the auditor (``obs_``).
 ClaimId = Annotated[str, _id(IdPrefix.AGENT_CLAIM, IdPrefix.OBSERVATION)]

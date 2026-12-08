@@ -17,7 +17,7 @@
         "node_id": {
           "anyOf": [
             {
-              "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+              "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
               "type": "string"
             },
             {
@@ -286,7 +286,7 @@
         "node_id": {
           "anyOf": [
             {
-              "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+              "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
               "type": "string"
             },
             {

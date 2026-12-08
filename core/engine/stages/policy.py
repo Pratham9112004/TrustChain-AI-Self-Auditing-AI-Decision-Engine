@@ -34,6 +34,7 @@ class PolicyEvaluator:
             usable=usable,
             conflicts=ctx.conflicts,
             proposal_hash=ctx.proposal_hash,
+            verifications=ctx.verifications,
         )
         pack = ctx.component_versions.policy_pack
         if not results:
@@ -51,5 +52,6 @@ class PolicyEvaluator:
                 *(r.id for r in ctx.policy_rules),
                 *(c for r in results for c in r.claim_ids),
                 *(c.id for c in ctx.conflicts),
+                *(x for r in results for x in r.subject_ids if x.startswith("cv_")),
             ),
         )

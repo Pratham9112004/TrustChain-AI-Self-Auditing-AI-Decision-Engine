@@ -51,6 +51,8 @@ class UnsupportedReason(StrEnum):
     LLM_ABSTAINED = "llm_abstained"  # the LLM verifier found no decisive evidence
     LLM_CITATION_INVALID = "llm_citation_invalid"  # an LLM citation failed validation
     LLM_MALFORMED_RESPONSE = "llm_malformed_response"  # the LLM answer could not be parsed
+    QUOTE_NOT_FOUND = "quote_not_found"  # a quoted text is not in the evidence it cites
+    SELF_REPORTED_ONLY = "self_reported_only"  # backed only by sources the agent vouches for
 
 
 #: Reasons only the LLM layer may give (and the only ones it gives when unsupported).

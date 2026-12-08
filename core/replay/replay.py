@@ -98,6 +98,7 @@ _STAGE_FIELDS: tuple[tuple[str, Callable[[dict[str, Any]], Any]], ...] = (
     (StepKind.DETECT_CONFLICTS.value, lambda v: v["conflicts"]),
     (StepKind.EVALUATE_POLICY.value, lambda v: (v["policy_rules"], v["policy_results"])),
     (StepKind.CHECK_COMPLETENESS.value, lambda v: v["missing_info"]),
+    (StepKind.REVIEW.value, lambda v: v.get("review_findings", [])),
     (StepKind.ASSESS_CONFIDENCE.value, lambda v: v["verdict"]["confidence"]),
     (StepKind.DECIDE.value, lambda v: v["verdict"]),
     ("steps", lambda v: v["steps"]),

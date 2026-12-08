@@ -1,0 +1,68 @@
+# Policy pack: technical decisions (libraries, versions, algorithms, tooling, APIs).
+# Missing alternatives, risks or evidence are warnings; what can't be undone, or
+# matters a lot, is decided by a person.
+#
+# Every rule here can be overridden, disabled or added to in `.trustchain/policy.yaml`.
+
+pack: technical
+task_kinds: [technical_decision]
+description: Technical decisions of a coding agent.
+
+confidence:
+  escalation_threshold: 0.5
+
+rules:
+  - id: rule_technical.claims_hold
+    kind: claim_integrity
+    version: 1.0.0
+    description: A decision may not rest on a claim code proves false (a misquote, or a value its own source contradicts).
+    severity: hard
+    on_fail: deny
+
+  - id: rule_technical.evidence_cited
+    kind: required_evidence
+    version: 1.0.0
+    description: The decision should quote at least one project file the auditor can check.
+    field: cited.quote
+    severity: soft
+    on_fail: flag
+
+  - id: rule_technical.alternatives_considered
+    kind: threshold
+    version: 1.0.0
+    description: A technical decision should name at least one alternative it rejected.
+    field: decision.alternatives_count
+    operator: ge
+    operand: 1
+    severity: soft
+    on_fail: flag
+
+  - id: rule_technical.risks_named
+    kind: threshold
+    version: 1.0.0
+    description: A technical decision should name at least one risk.
+    field: decision.risks_count
+    operator: ge
+    operand: 1
+    severity: soft
+    on_fail: flag
+
+  - id: rule_technical.irreversible_needs_a_person
+    kind: threshold
+    version: 1.0.0
+    description: An irreversible technical decision is made by a person.
+    field: decision.reversibility
+    operator: ne
+    operand: irreversible
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_technical.high_impact_needs_a_person
+    kind: threshold
+    version: 1.0.0
+    description: A high-impact technical decision is made by a person.
+    field: decision.impact
+    operator: ne
+    operand: high
+    severity: hard
+    on_fail: escalate

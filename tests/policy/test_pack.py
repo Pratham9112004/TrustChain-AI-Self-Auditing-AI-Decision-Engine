@@ -51,8 +51,10 @@ def test_kit_packs_load_for_their_task_kinds(registry):
 
 
 def test_kit_packs_use_every_rule_kind(registry):
+    """The kit covers the five field and process kinds; the action and claim-integrity
+    kinds are exercised by the shipped decision pack (tests/decision)."""
     kinds = {RuleKind(r.kind) for p in registry.packs for r in p.rules}
-    assert kinds == set(RuleKind)
+    assert kinds == set(RuleKind) - {RuleKind.ACTION, RuleKind.CLAIM_INTEGRITY}
 
 
 def test_kit_rules_read_only_fields_their_pack_declares(registry):

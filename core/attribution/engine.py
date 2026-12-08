@@ -58,6 +58,7 @@ from core.attribution.variants import (
     generate_variants,
 )
 from core.contracts import (
+    ActionRule,
     AttributedCause,
     AttributionGame,
     AuditTrace,
@@ -115,8 +116,9 @@ class _Mandated(Exception):
 
 
 #: Rule kinds that put a decision in a person's hands whatever the facts: a decision
-#: the agent may not take alone (``forbidden``) or a case above a limit (``human_approval``).
-MANDATING_RULES = (ForbiddenRule, HumanApprovalRule)
+#: the agent may not take alone (``forbidden``), a case above a limit (``human_approval``)
+#: or a risky action (``action``).
+MANDATING_RULES = (ForbiddenRule, HumanApprovalRule, ActionRule)
 
 
 def mandated(trace: AuditTrace) -> bool:

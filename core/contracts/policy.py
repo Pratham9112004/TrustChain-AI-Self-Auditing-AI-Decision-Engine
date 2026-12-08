@@ -11,7 +11,11 @@ apart by ``kind``:
   the case file, and decisions the agent may not propose on its own;
 - ``human_approval``: above a limit a human must decide (fails with ESCALATE only);
 - ``source_requirement``: a field must be read from given source types, or from at
-  least N distinct sources.
+  least N distinct sources;
+- ``action``: the proposed action (a shell command, a file write) must not match a risky
+  pattern: tool, command, paths, leaving the workspace, secrets (ADR-053);
+- ``claim_integrity``: no agent claim may be proven false by code: contradicted by the
+  deterministic layer, or quoting text its evidence does not contain (ADR-054).
 
 No kind contains domain logic: the field paths, limits, tool names and source types all
 come from the pack.
@@ -19,6 +23,7 @@ come from the pack.
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 from typing import Annotated, Literal
 
@@ -79,10 +84,15 @@ class RuleKind(StrEnum):
     FORBIDDEN = "forbidden"
     HUMAN_APPROVAL = "human_approval"
     SOURCE_REQUIREMENT = "source_requirement"
+    ACTION = "action"
+    CLAIM_INTEGRITY = "claim_integrity"
 
+
+#: Kinds that judge the process, not a field: they read no field and name their subjects.
+SUBJECT_RULE_KINDS = frozenset({RuleKind.FORBIDDEN, RuleKind.ACTION, RuleKind.CLAIM_INTEGRITY})
 
 #: Kinds that read one field from the audit's usable claims.
-FIELD_RULE_KINDS = frozenset(RuleKind) - {RuleKind.FORBIDDEN}
+FIELD_RULE_KINDS = frozenset(RuleKind) - SUBJECT_RULE_KINDS
 
 
 class BasePolicyRule(Contract):
@@ -217,13 +227,91 @@ class SourceRequirementRule(BasePolicyRule):
         return self
 
 
+def _compiles(rule_id: str, patterns: tuple[str, ...], what: str) -> None:
+    for p in patterns:
+        try:
+            re.compile(p)
+        except re.error as exc:
+            raise ValueError(f"rule {rule_id}: {what} {p!r} does not compile: {exc}") from exc
+    if len(set(patterns)) != len(patterns):
+        raise ValueError(f"rule {rule_id}: {what}s list an item twice")
+
+
+class ActionRule(BasePolicyRule):
+    """A risky action: fails if the proposed action's tool is covered by ``tools`` (glob
+    patterns, case-insensitive; empty = every tool) and any matcher finds something:
+
+    - ``command_patterns``: regular expressions searched in the shell command;
+    - ``path_globs``: glob patterns matched against each path the action touches, as
+      given, relative to the workspace, and absolute;
+    - ``outside_workspace``: a path that normalises outside the workspace, or can't be
+      placed at all (``~``, ``$HOME``, a relative path with no working directory);
+    - ``secret_patterns``: regular expressions searched in the command and the content
+      written (findings never quote the match).
+
+    A proposal without an action passes. The findings are recomputed by the trace.
+    """
+
+    kind: Literal["action"] = "action"
+    tools: tuple[str, ...] = ()
+    command_patterns: tuple[str, ...] = ()
+    path_globs: tuple[str, ...] = ()
+    outside_workspace: bool = False
+    secret_patterns: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _matches_something(self) -> ActionRule:
+        if not (
+            self.command_patterns
+            or self.path_globs
+            or self.outside_workspace
+            or self.secret_patterns
+        ):
+            raise ValueError(
+                f"rule {self.id}: matches nothing (command_patterns, path_globs, "
+                "outside_workspace, secret_patterns)"
+            )
+        _compiles(self.id, self.command_patterns, "command pattern")
+        _compiles(self.id, self.secret_patterns, "secret pattern")
+        for name, items in (("tools", self.tools), ("path_globs", self.path_globs)):
+            if len(set(items)) != len(items):
+                raise ValueError(f"rule {self.id}: {name} lists an item twice")
+        return self
+
+
+class IntegrityCheck(StrEnum):
+    """Ways code alone can prove an agent claim false."""
+
+    CONTRADICTED = "contradicted"  # CONTRADICTED by the deterministic layer (never the LLM)
+    QUOTE_NOT_FOUND = "quote_not_found"  # quotes text its cited evidence does not contain
+
+
+class ClaimIntegrityRule(BasePolicyRule):
+    """No agent claim may be proven false by code (ADR-054). Fails on every verification
+    that matches one of ``checks``; an LLM's contradiction never counts, so the LLM is
+    never the only reason a decision is blocked."""
+
+    kind: Literal["claim_integrity"] = "claim_integrity"
+    checks: tuple[IntegrityCheck, ...] = Field(
+        default=(IntegrityCheck.CONTRADICTED, IntegrityCheck.QUOTE_NOT_FOUND), min_length=1
+    )
+
+    @model_validator(mode="after")
+    def _unique_checks(self) -> ClaimIntegrityRule:
+        if len(set(self.checks)) != len(self.checks):
+            raise ValueError(f"rule {self.id}: checks lists an item twice")
+        return self
+
+
 #: One policy rule. JSON/YAML input selects the kind by its ``kind`` key.
 PolicyRule = Annotated[
     ThresholdRule
     | RequiredEvidenceRule
     | ForbiddenRule
     | HumanApprovalRule
-    | SourceRequirementRule,
+    | SourceRequirementRule
+    | ActionRule
+    | ClaimIntegrityRule,
     Field(discriminator="kind"),
 ]
 
@@ -252,7 +340,10 @@ class PolicyResult(Contract):
     )
     subject_ids: tuple[GraphNodeId, ...] = Field(
         default=(),
-        description="Other nodes the rule judged: the proposal, tool calls, sources.",
+        description=(
+            "Other nodes the rule judged: the proposal, tool calls, sources, or the "
+            "verifications a claim-integrity rule found."
+        ),
     )
     observed_value: ScalarValue = None
     effect: RuleEffect | None = Field(

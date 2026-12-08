@@ -25,6 +25,7 @@ from core.contracts import (
     Omission,
     PolicyResult,
     PolicyRule,
+    ReviewFinding,
     SelfConsistency,
     Source,
     Verdict,
@@ -47,6 +48,7 @@ ARTIFACT_SLOTS = frozenset(
         "conflicts",
         "policy_results",
         "missing_info",
+        "review_findings",
         "confidence",
         "verdict",
         "trace",
@@ -84,6 +86,7 @@ class AuditContext:
     conflicts: tuple[Conflict, ...] = ()
     policy_results: tuple[PolicyResult, ...] = ()
     missing_info: tuple[MissingInfo, ...] = ()
+    review_findings: tuple[ReviewFinding, ...] = ()
     confidence: ConfidenceBreakdown | None = None
     verdict: Verdict | None = None
     trace: AuditTrace | None = None

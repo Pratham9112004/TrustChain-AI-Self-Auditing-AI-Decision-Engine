@@ -37,6 +37,7 @@ from typing import Annotated, Literal, NamedTuple
 
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, model_validator
 
+from core.contracts.action import action_matches
 from core.contracts.assessment import Prediction
 from core.contracts.common import SCHEMA_VERSION, ContentHash, Contract, NonEmptyText, Version
 from core.contracts.confidence import METHOD as CONFIDENCE_METHOD
@@ -48,6 +49,7 @@ from core.contracts.findings import (
     MissingInfo,
     Omission,
     UnsupportedReason,
+    VerificationLayer,
     VerificationStatus,
 )
 from core.contracts.hashing import canonical_json, content_hash
@@ -66,8 +68,11 @@ from core.contracts.lineage import claim_evidence
 from core.contracts.policy import (
     EFFECT_WEIGHT,
     FIELD_RULE_KINDS,
+    ActionRule,
     BasePolicyRule,
+    ClaimIntegrityRule,
     ForbiddenRule,
+    IntegrityCheck,
     PolicyResult,
     PolicyRule,
     PolicyStatus,
@@ -75,6 +80,7 @@ from core.contracts.policy import (
     RuleKind,
 )
 from core.contracts.proposal import DecisionProposal
+from core.contracts.review import ReviewFinding
 from core.contracts.summary import AuditSummary, SummaryFallback
 from core.contracts.verdict import (
     Blocker,
@@ -95,6 +101,7 @@ class StepKind(StrEnum):
     DETECT_CONFLICTS = "detect_conflicts"
     EVALUATE_POLICY = "evaluate_policy"
     CHECK_COMPLETENESS = "check_completeness"
+    REVIEW = "review"  # the independent reviewer's advisory concerns (ADR-055)
     PREDICT = "predict"
     ASSESS_CONFIDENCE = "assess_confidence"
     DECIDE = "decide"
@@ -127,6 +134,11 @@ class ComponentVersions(Contract):
     extractor: Version | None = None
     risk_model: Version | None = None
     llm: str | None = Field(default=None, description="Model id + prompt version, if used.")
+    reviewer: Annotated[str, StringConstraints(pattern=r"^\S{1,256}$")] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="The independent reviewer: name@version+provider:model@prompt, if one ran.",
+    )
     summarizer: Annotated[str, StringConstraints(pattern=r"^\S{1,256}$")] | None = Field(
         default=None,
         description=(
@@ -174,6 +186,7 @@ class EdgeRelation(StrEnum):
     RESOLVED_TO = "resolved_to"  # conflict -> claim
     REQUIRED_BY = "required_by"  # missing info -> rule
     WOULD_CLEAR = "would_clear"  # missing info -> blocking finding it would clear
+    CONCERNS = "concerns"  # review finding -> node it cites
     STEP_INPUT = "step_input"  # step -> any node
     STEP_OUTPUT = "step_output"  # step -> any node
     JUDGES = "judges"  # verdict -> proposal
@@ -214,6 +227,39 @@ def forbidden_findings(
     out = [proposal.id] if proposal.proposed_decision in rule.decisions else []
     out += [t.id for t in proposal.tool_calls if t.tool in rule.tools]
     out += [s.id for s in sources if s.source_type in rule.source_types]
+    return tuple(out)
+
+
+def action_findings(rule: ActionRule, proposal: DecisionProposal) -> tuple[str, ...]:
+    """What an action rule finds in the proposal's action (empty without an action)."""
+    if proposal.action is None:
+        return ()
+    return action_matches(
+        proposal.action,
+        tools=rule.tools,
+        command_patterns=rule.command_patterns,
+        path_globs=rule.path_globs,
+        outside_workspace=rule.outside_workspace,
+        secret_patterns=rule.secret_patterns,
+    )
+
+
+def integrity_findings(
+    rule: ClaimIntegrityRule, verifications: Iterable[ClaimVerification]
+) -> tuple[str, ...]:
+    """IDs of the verifications that prove an agent claim false by code, in order."""
+    checks = set(rule.checks)
+    out = []
+    for v in verifications:
+        contradicted = (
+            v.status is VerificationStatus.CONTRADICTED
+            and v.layer is VerificationLayer.DETERMINISTIC
+        )
+        misquoted = v.reason is UnsupportedReason.QUOTE_NOT_FOUND
+        if (contradicted and IntegrityCheck.CONTRADICTED in checks) or (
+            misquoted and IntegrityCheck.QUOTE_NOT_FOUND in checks
+        ):
+            out.append(v.id)
     return tuple(out)
 
 
@@ -324,6 +370,9 @@ class AuditTrace(Contract):
     policy_results: tuple[PolicyResult, ...] = ()
     conflicts: tuple[Conflict, ...] = ()
     missing_info: tuple[MissingInfo, ...] = ()
+    review_findings: tuple[ReviewFinding, ...] = Field(
+        default=(), description="Advisory concerns of the independent reviewer (ADR-055)."
+    )
     prediction: Prediction | None = None
     self_consistency: SelfConsistency | None = Field(
         default=None, description="Re-runs of the agent submitted with the proposal, if any."
@@ -359,6 +408,7 @@ class AuditTrace(Contract):
             self.policy_results,
             self.conflicts,
             self.missing_info,
+            self.review_findings,
             self.steps,
         ):
             yield from ((n.id, n) for n in group)
@@ -405,6 +455,8 @@ class AuditTrace(Contract):
         for m in self.missing_info:
             edges += [Edge(m.id, rule, r.REQUIRED_BY) for rule in m.required_by]
             edges += [Edge(m.id, x, r.WOULD_CLEAR) for x in m.would_clear]
+        for rv in self.review_findings:
+            edges += [Edge(rv.id, x, r.CONCERNS) for x in rv.cited_ids]
         if self.prediction is not None:
             pred = self.prediction
             edges += [Edge(pred.id, c, r.USES) for c in pred.input_claim_ids]
@@ -447,6 +499,7 @@ class AuditTrace(Contract):
             omissions=self.omissions,
             unresolved_refs=self.unresolved_refs,
             confidence=self.verdict.confidence,
+            review_findings=self.review_findings,
         )
 
     def compute_warnings(self) -> tuple[VerdictWarning, ...]:
@@ -457,6 +510,7 @@ class AuditTrace(Contract):
             conflicts=self.conflicts,
             missing_info=self.missing_info,
             verifications=self.verifications,
+            review_findings=self.review_findings,
         )
 
     def required_summary_citations(self) -> frozenset[str]:
@@ -662,9 +716,14 @@ class AuditTrace(Contract):
                 )
             if RuleKind(rule.kind) in FIELD_RULE_KINDS:
                 errors += self._field_rule_errors(pr, rule, claims)
-            else:  # the only kind that reads no field
-                assert isinstance(rule, ForbiddenRule)
+            elif isinstance(rule, ForbiddenRule):
                 errors += self._forbidden_errors(pr, rule)
+            elif isinstance(rule, ActionRule):
+                errors += self._subject_errors(pr, rule, action_findings(rule, self.proposal), ())
+            else:
+                assert isinstance(rule, ClaimIntegrityRule)
+                found = integrity_findings(rule, self.verifications)
+                errors += self._subject_errors(pr, rule, found, found)
         errors += [
             f"rule {rid} has {per_rule.get(rid, 0)} results; every snapshotted rule needs exactly 1"
             for rid in rules
@@ -706,6 +765,27 @@ class AuditTrace(Contract):
             errors.append(f"{pr.id}: must judge exactly {list(subjects)}")
         if pr.claim_ids:
             errors.append(f"{pr.id}: a forbidden rule judges actions, not claims")
+        return errors
+
+    def _subject_errors(
+        self,
+        pr: PolicyResult,
+        rule: BasePolicyRule,
+        found: tuple[str, ...],
+        judged: tuple[str, ...],
+    ) -> list[str]:
+        """An action or claim-integrity result, recomputed: FAIL exactly when something
+        was found; it judges the proposal (and, for claim integrity, the verifications it
+        found) and uses no claims."""
+        errors: list[str] = []
+        expected_status = PolicyStatus.FAIL if found else PolicyStatus.PASS
+        if pr.status is not expected_status:
+            errors.append(f"{pr.id}: {rule.kind} rule {rule.id} must be {expected_status}")
+        subjects = tuple(dict.fromkeys((self.proposal.id, *judged)))
+        if pr.subject_ids != subjects:
+            errors.append(f"{pr.id}: must judge exactly {list(subjects)}")
+        if pr.claim_ids or pr.evidence_ids:
+            errors.append(f"{pr.id}: a {rule.kind} rule judges subjects, not claims")
         return errors
 
     def _missing_errors(self) -> list[str]:

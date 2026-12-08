@@ -261,6 +261,10 @@ def compare(
     t = spec.type
     if t is FieldType.TEXT:
         return Comparison(Agreement.UNDECIDED, "free text: code does not judge meaning")
+    if t is FieldType.QUOTE:
+        return Comparison(
+            Agreement.UNDECIDED, "a quote is checked against the excerpts it cites, not compared"
+        )
     claim_v = coerce(claimed, spec)
     if claim_v is None:
         return Comparison(Agreement.UNDECIDED, f"claimed value {claimed!r} is not a valid {t}")
@@ -364,6 +368,45 @@ def find_phrase(text: str, phrase: str) -> tuple[int, int] | None:
     pattern = r"(?<!\w)" + r"\s+".join(re.escape(w) for w in words) + r"(?!\w)"
     m = re.search(pattern, text, flags=re.IGNORECASE)
     return m.span() if m else None
+
+
+#: Typographic characters read as their plain form when searching for a quote. Each maps
+#: one character to one, so offsets in the folded text are offsets in the original.
+_QUOTE_FOLD = str.maketrans(
+    {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2212": "-",
+        "\u00a0": " ",
+    }
+)
+
+#: An ellipsis in a quote marks words the agent left out.
+_ELLIPSIS_RE = re.compile(r"\s*(?:\.\.\.|\u2026)\s*")
+
+
+def find_quote(text: str, quote: str) -> tuple[tuple[int, int], ...] | None:
+    """Where ``quote`` occurs in ``text``: whole words, ignoring case, spacing and
+    typographic quote marks and dashes. An ellipsis (``...``) in the quote may stand for
+    any text in between, so each fragment must occur, in order. Returns the span of each
+    fragment, or None if the quote is not there."""
+    fragments = [f for f in _ELLIPSIS_RE.split(quote.translate(_QUOTE_FOLD)) if f.strip()]
+    if not fragments:
+        return None
+    haystack = text.translate(_QUOTE_FOLD)
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    for fragment in fragments:
+        span = find_phrase(haystack[pos:], fragment)
+        if span is None:
+            return None
+        spans.append((pos + span[0], pos + span[1]))
+        pos += span[1]
+    return tuple(spans)
 
 
 def bare_scalar(excerpt: str) -> str:

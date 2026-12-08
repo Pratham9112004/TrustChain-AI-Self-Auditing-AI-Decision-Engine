@@ -118,6 +118,93 @@
       "type": "string"
     },
     "JsonValue": {},
+    "ProposedAction": {
+      "additionalProperties": false,
+      "description": "What the agent wants to run or write. Recorded in the proposal and hashed with it.",
+      "properties": {
+        "tool": {
+          "description": "The tool that would run it, e.g. 'Bash', 'Write'.",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$",
+          "title": "Tool",
+          "type": "string"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "maxLength": 100000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The shell command, for a command-running tool.",
+          "title": "Command"
+        },
+        "paths": {
+          "default": [],
+          "description": "Files or directories the action reads, writes or deletes.",
+          "items": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Paths",
+          "type": "array"
+        },
+        "content": {
+          "anyOf": [
+            {
+              "maxLength": 100000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Text the action would write, for a file-writing tool.",
+          "title": "Content"
+        },
+        "cwd": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Absolute directory the action runs in; relative paths start here.",
+          "title": "Cwd"
+        },
+        "workspace": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Absolute project root, set by the integration (not the agent). Paths that normalise outside it are 'outside the workspace'.",
+          "title": "Workspace"
+        }
+      },
+      "required": [
+        "tool"
+      ],
+      "title": "ProposedAction",
+      "type": "object"
+    },
     "Rationale": {
       "additionalProperties": false,
       "description": "Free text plus the node IDs it cites. It explains; it never decides.\n\nInline citations are written ``[ev_xxx]``, and every one must also be listed in\n``cited_ids``. Whether the cited IDs *exist* is checked by the trace: strictly for\nthe auditor's own rationale, and as an audit finding for the agent's (ADR-006).",
@@ -131,7 +218,7 @@
         "cited_ids": {
           "default": [],
           "items": {
-            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
           },
           "title": "Cited Ids",
@@ -344,6 +431,18 @@
       },
       "title": "Tool Calls",
       "type": "array"
+    },
+    "action": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProposedAction"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The concrete action the decision would carry out (a command, a file write), if any; judged by action rules. Left out of the stored JSON when absent."
     },
     "rationale": {
       "$ref": "#/$defs/Rationale"

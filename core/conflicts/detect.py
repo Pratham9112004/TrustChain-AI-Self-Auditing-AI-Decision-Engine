@@ -120,8 +120,8 @@ def detect_conflicts(
     for field in usable.fields:
         spec = pack.field(field) if pack else None
         claims = usable.of_field(field)
-        if (spec or infer_spec(claims[0].value)).type is FieldType.TEXT:
-            continue
+        if (spec or infer_spec(claims[0].value)).type in (FieldType.TEXT, FieldType.QUOTE):
+            continue  # meaning is not compared by code; a quote is about its own excerpt
         groups = split_into_sides(claims, pack)
         if len(groups) < 2:
             continue

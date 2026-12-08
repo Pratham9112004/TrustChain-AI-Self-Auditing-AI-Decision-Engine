@@ -20,9 +20,12 @@ from core.evidence.reliability import SourceRegistry
 from core.explain import LLMSummarizer, Summarizer
 from core.policy.pack import PolicyRegistry
 from core.replay import replay_only_llm
+from core.review import LLMReviewer
+from core.review.llm import NAME as REVIEWER_NAME
 from core.storage import Database
 from core.verification.llm import LLMEntailmentVerifier, SqlLLMCache
 from core.verification.pack import PackRegistry
+from trustchain.config import Packs as ProjectPacks
 
 PLUGINS = Path(plugins.__file__).resolve().parent
 NO_POLICY = "none@0.0.0"
@@ -55,10 +58,21 @@ def parse_llm_tag(tag: str) -> tuple[str, str]:
 
 
 def pipeline_for(
-    trace: AuditTrace, store: EvidenceStore, db: Database, *, plugins: Path = PLUGINS
+    trace: AuditTrace,
+    store: EvidenceStore,
+    db: Database,
+    *,
+    plugins: Path = PLUGINS,
+    project: ProjectPacks | None = None,
 ) -> AuditPipeline:
+    """The pipeline ``trace`` names, rebuilt from ``plugins`` (or from a project's
+    effective packs: the built-in decision pack with its ``.trustchain/policy.yaml``)."""
     v = trace.component_versions
-    reliability = priors_for(v.source_priors, db, plugins)
+    reliability = (
+        project.priors
+        if project is not None and project.priors.version == v.source_priors
+        else priors_for(v.source_priors, db, plugins)
+    )
     cache = SqlLLMCache(db)
     free_text = None
     if v.llm is not None:
@@ -68,17 +82,21 @@ def pipeline_for(
         # llm_summary@<version>+<provider>:<model>@<prompt>+<fallback>
         llm_tag = v.summarizer.split("+")[1]
         summarizer = LLMSummarizer(replay_only_llm(*parse_llm_tag(llm_tag), cache))
+    reviewer = None
+    if v.reviewer is not None and v.reviewer.startswith(f"{REVIEWER_NAME}@"):
+        # llm_review@<version>+<provider>:<model>@<prompt>
+        reviewer = LLMReviewer(replay_only_llm(*parse_llm_tag(v.reviewer.split("+", 1)[1]), cache))
+    if project is not None:
+        policies, packs = project.policies, project.verification
+    else:
+        policies = PolicyRegistry.from_dir(plugins / "policy_packs")
+        packs = PackRegistry.from_dir(plugins / "verification_packs")
     return default_pipeline(
         store,
-        policies=(
-            PolicyRegistry.from_dir(plugins / "policy_packs")
-            if v.policy_pack != NO_POLICY
-            else None
-        ),
-        packs=PackRegistry.from_dir(plugins / "verification_packs")
-        if v.verification_pack
-        else None,
+        policies=policies if v.policy_pack != NO_POLICY else None,
+        packs=packs if v.verification_pack else None,
         reliability=reliability,
         free_text=free_text,
         summarizer=summarizer,
+        reviewer=reviewer,
     )

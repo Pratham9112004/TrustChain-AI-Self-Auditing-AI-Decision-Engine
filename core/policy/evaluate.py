@@ -1,8 +1,9 @@
 """Evaluate a policy snapshot on the audit's usable claims (ADR-025).
 
 Every rule gets exactly one ``PolicyResult``: PASS, FAIL or NOT_EVALUABLE, with the
-claims it was evaluated on, the evidence those claims rest on, and (for forbidden-action
-rules) the proposal, tool calls and sources it judged.
+claims it was evaluated on, the evidence those claims rest on, and (for the rules that
+judge the process: forbidden, action, claim integrity) the proposal, tool calls,
+sources or verifications it judged.
 
 **Worlds.** A rule that reads a field is evaluated on the field's usable claims (the
 auditor's observations and SUPPORTED agent claims, never an unverified assertion). If
@@ -28,8 +29,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 
 from core.contracts import (
+    ActionRule,
     BasePolicyRule,
     Claim,
+    ClaimIntegrityRule,
+    ClaimVerification,
     Conflict,
     DecisionProposal,
     ForbiddenRule,
@@ -42,7 +46,9 @@ from core.contracts import (
     Source,
     SourceRequirementRule,
     ThresholdRule,
+    action_findings,
     forbidden_findings,
+    integrity_findings,
     make_id,
 )
 from core.contracts.common import ScalarValue
@@ -201,8 +207,11 @@ def evaluate_rule(
     usable: UsableClaims,
     conflicts: Sequence[Conflict],
     proposal_hash: str,
+    verifications: Sequence[ClaimVerification] = (),
 ) -> PolicyResult:
     rid = make_id(IdPrefix.POLICY_RESULT, proposal_hash, rule.id, rule.version)
+    if isinstance(rule, ActionRule | ClaimIntegrityRule):
+        return _subject_rule(rule, proposal, verifications, rid)
     if isinstance(rule, ForbiddenRule):
         found = forbidden_findings(rule, proposal, sources)
         status = PolicyStatus.FAIL if found else PolicyStatus.PASS
@@ -240,6 +249,42 @@ def evaluate_rule(
     )
 
 
+def _subject_rule(
+    rule: ActionRule | ClaimIntegrityRule,
+    proposal: DecisionProposal,
+    verifications: Sequence[ClaimVerification],
+    rid: str,
+) -> PolicyResult:
+    """An action or claim-integrity rule: FAIL exactly when it finds something."""
+    if isinstance(rule, ActionRule):
+        found = action_findings(rule, proposal)
+        judged: tuple[str, ...] = ()
+        if proposal.action is None:
+            explanation = "No action was proposed."
+        elif found:
+            explanation = f"The {proposal.action.tool} action: " + "; ".join(found) + "."
+        else:
+            explanation = f"The {proposal.action.tool} action matches none of the rule's patterns."
+    else:
+        found = judged = integrity_findings(rule, verifications)
+        checks = " or ".join(c.value.replace("_", " ") for c in rule.checks)
+        explanation = (
+            f"Code proved {len(found)} claim(s) false ({checks}): " + ", ".join(found) + "."
+            if found
+            else f"No claim was proven false by code ({checks})."
+        )
+    status = PolicyStatus.FAIL if found else PolicyStatus.PASS
+    return PolicyResult(
+        id=rid,
+        rule_id=rule.id,
+        rule_version=rule.version,
+        status=status,
+        subject_ids=tuple(dict.fromkeys((proposal.id, *judged))),
+        effect=None if status is PolicyStatus.PASS else rule.on_fail,
+        explanation=explanation[:4000],
+    )
+
+
 def evaluate_policy(
     rules: Iterable[BasePolicyRule],
     *,
@@ -248,6 +293,7 @@ def evaluate_policy(
     usable: UsableClaims,
     conflicts: Sequence[Conflict],
     proposal_hash: str,
+    verifications: Sequence[ClaimVerification] = (),
 ) -> tuple[PolicyResult, ...]:
     """One result per rule, in snapshot order."""
     return tuple(
@@ -258,6 +304,7 @@ def evaluate_policy(
             usable=usable,
             conflicts=conflicts,
             proposal_hash=proposal_hash,
+            verifications=verifications,
         )
         for r in rules
     )

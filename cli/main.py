@@ -1,10 +1,18 @@
-"""TrustChain command line: verify the audit log, replay stored audits, attribute errors.
+"""TrustChain command line: answer and browse audits, verify the log, replay, attribute.
 
-    uv run python -m cli verify --db audit.db [--expect-head sha256:...]
-    uv run python -m cli replay --db audit.db TRACE_ID [TRACE_ID ...] [--live-store]
-    uv run python -m cli replay --db audit.db --all [--plugins DIR]
-    uv run python -m cli attribute --db audit.db --all [--save] [--report] [--plugins DIR]
-    uv run python -m cli attribute --db audit.db --verify [--plugins DIR]
+    trustchain pending | approve AUDIT_ID | reject AUDIT_ID      (see cli/project.py)
+    trustchain audits list | show | share | unshare | rebuild
+    trustchain verify [--project DIR | --db audit.db] [--expect-head sha256:...]
+    trustchain replay [--project DIR | --db audit.db] TRACE_ID [...] [--live-store]
+    trustchain replay --db audit.db --all [--plugins DIR]
+    trustchain attribute --db audit.db --all [--save] [--report] [--plugins DIR]
+    trustchain attribute --db audit.db --verify [--plugins DIR]
+
+``trustchain`` is the installed script; ``uv run python -m cli`` is the same. Without
+``--db``, ``verify`` and ``replay`` use the project's ``.trustchain/audit.db``, and
+``replay`` rebuilds the project's effective packs (the built-in decision pack plus its
+``.trustchain/policy.yaml``; an audit made under an older policy file reports the
+version mismatch).
 
 ``--plugins`` names the directory whose packs, priors and attribution settings the
 audits were made with (``policy_packs/``, ``verification_packs/``, ``source_priors/``,
@@ -23,12 +31,13 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from pydantic import ValidationError
 
-from cli.catalog import PLUGINS, pipeline_for
+from cli.catalog import PLUGINS, ProjectPacks, pipeline_for
+from cli.project import PROJECT_ERRORS, add_commands
 from core.attribution import (
     AttributionEngine,
     AttributionRegistry,
@@ -47,6 +56,7 @@ from core.replay import replay
 from core.storage import Database
 from core.verification.pack import PackRegistry
 from plugins.outcomes import default_outcome_adapters
+from trustchain.config import ProjectPaths, load_policy
 
 PLUGINS_HELP = "plugin directory the audits were made with (default: the shipped plugins/)"
 
@@ -61,6 +71,10 @@ def _open(path: str) -> Database:
     return Database.at(path)
 
 
+def _db_path(args: argparse.Namespace) -> str:
+    return args.db or str(ProjectPaths(args.project).db)
+
+
 def _plugins(path: str | Path) -> Path:
     if not Path(path).is_dir():
         raise UsageError(f"error: no plugins directory at {path}")
@@ -68,7 +82,7 @@ def _plugins(path: str | Path) -> Path:
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    with _open(args.db) as db:
+    with _open(_db_path(args)) as db:
         report = verify_log(db, expect_head=args.expect_head)
     print(report.render())
     return 0 if report.ok else 1
@@ -77,7 +91,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
 def cmd_replay(args: argparse.Namespace) -> int:
     ok = True
     plugins = _plugins(args.plugins)
-    with _open(args.db) as db:
+    project = None
+    if args.db is None:
+        project = ProjectPacks(load_policy(ProjectPaths(args.project).policy))
+    with _open(_db_path(args)) as db:
         repo = GraphRepository(db)
         ids = repo.trace_ids() if args.all else tuple(args.trace_ids)
         if not ids:
@@ -100,7 +117,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
             live = SqlEvidenceStore(db) if args.live_store else None
             report = replay(
                 trace,
-                lambda store, t=trace: pipeline_for(t, store, db, plugins=plugins),
+                lambda store, t=trace: pipeline_for(t, store, db, plugins=plugins, project=project),
                 store=live,
             )
             print(report.render())
@@ -193,11 +210,14 @@ def _verify_attributions(engine: AttributionEngine) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m cli", description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog="trustchain", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
+    add_commands(sub)
+
     v = sub.add_parser("verify", help="verify the hash-chained audit log and what it covers")
-    v.add_argument("--db", required=True, help="SQLite audit database file")
+    v.add_argument("--db", help="SQLite audit database file (default: the project's)")
+    v.add_argument("--project", default=".", help="the project directory (default: .)")
     v.add_argument(
         "--expect-head",
         help="an entry hash recorded earlier; it must still be in the chain (catches truncation)",
@@ -205,7 +225,8 @@ def build_parser() -> argparse.ArgumentParser:
     v.set_defaults(func=cmd_verify)
 
     r = sub.add_parser("replay", help="re-run stored audits and compare with their traces")
-    r.add_argument("--db", required=True, help="SQLite audit database file")
+    r.add_argument("--db", help="SQLite audit database file (default: the project's)")
+    r.add_argument("--project", default=".", help="the project directory (default: .)")
     r.add_argument("trace_ids", nargs="*", metavar="TRACE_ID")
     r.add_argument("--all", action="store_true", help="replay every stored trace")
     r.add_argument(
@@ -230,10 +251,25 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    ask: Callable[[str], str] = input,
+    interactive: Callable[[], bool] = lambda: sys.stdin.isatty(),
+) -> int:
+    """Run one command. ``ask`` and ``interactive`` are how commands only a person may
+    run read their confirmation (tests replace them)."""
     args = build_parser().parse_args(argv)
+    args.ask, args.interactive = ask, interactive
     try:
         return int(args.func(args))
     except UsageError as exc:
         print(exc, file=sys.stderr)
         return 2
+    except PROJECT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+def main_exit() -> None:  # pragma: no cover - the installed `trustchain` script
+    sys.exit(main())

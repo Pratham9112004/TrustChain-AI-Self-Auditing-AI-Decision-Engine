@@ -7,8 +7,8 @@ One short record per decision: **Context**, **Decision**, **Rejected** alternati
 This file was rewritten in Phase 10, when TrustChain stopped being a REST service with
 demo business domains and became a plug-in auditor for AI agents (ADR-047). The records
 keep their numbers, because the code cites them; each one now describes the decision as
-it stands. ADR-014 and ADR-045 are retired; ADR-047 to ADR-050 record the pivot. The
-per-phase decision log for the pivot is [PHASE10_DECISIONS.md](PHASE10_DECISIONS.md).
+it stands. ADR-014 and ADR-045 are retired; ADR-047 to ADR-050 record the pivot. Every design
+decision is recorded here; there are no separate per-phase decision logs.
 
 ---
 
@@ -361,6 +361,10 @@ the engine and the trace.
 error; a person should look.
 **Consequences.** `AuditedDecision` carries `verdict`, `may_execute`, `requires_human`
 and `blocked`.
+**Revised (Phase 11, ADR-054).** A claim code *proves* false (a quote absent from the
+file the auditor re-read, or a deterministic contradiction) can now block, through a
+`claim_integrity` policy rule that denies. Blocking still happens only through
+`policy_deny`, so this rule stands; a project can soften the rule to escalate.
 
 ## ADR-033: The trace is assembled only from per-stage stored artifacts
 
@@ -524,8 +528,154 @@ VERSION_MISMATCH unless the same directory is given.
 **Decision.** `python -m evals.claim_verification --cases DIR --packs DIR --report PATH`.
 The 16 labelled cases (65 claims) were translated into the kit's two decision kinds and
 live in `tests/kit/eval_cases/`; the translation was checked to give the same status
-for every claim in both modes. A hand-labelled decision eval set replaces them in
-Phase 11.
+for every claim in both modes. Phase 11 added a hand-labelled decision eval beside it
+(ADR-061); the claim-verification cases stay in the kit.
 **Rejected.** *Dropping the eval until Phase 11:* verifier quality would go unmeasured.
 **Consequences.** No committed report; a test regenerates the report and pins its
 headline numbers.
+
+## ADR-051: A decision is a proposal: kinds, claims, a declaration and an optional action
+
+**Decision.** An agent submits a decision (`architecture_decision`, `technical_decision`,
+`project_decision`) or a `risky_action`; it becomes a `DecisionProposal` whose
+`proposed_decision` is `approve` ("go ahead"). What the decision rests on becomes claims:
+a quoted citation is a `cited.quote` claim, a value for a pack field (e.g.
+`python.requires`) a structured claim, and anything else a free-text `claim.statement`.
+Alternatives, risks, reversibility and impact go into an `agent.declaration` JSON source
+the policy rules read; the tool call of a risky action goes into a new optional
+`DecisionProposal.action`, left out of the stored JSON when absent so old hashes hold.
+**Rejected.** *A new free-text claim kind in the core:* a `text`/`quote` field type in
+the pack does the same with no new contract. *The agent's own counts of alternatives:*
+the auditor counts the listed items itself.
+**Consequences.** The core stays domain-agnostic; everything decision-specific lives in
+the built-in decision pack (`plugins/decision_pack/`) and the `trustchain/` package.
+
+## ADR-052: Quotes are checked by code; self-reported sources never support alone
+
+**Decision.** A `quote` field type: the claim's value must appear in a cited excerpt
+whole-word, ignoring case, spacing and typographic quotes, with `...` joining fragments
+in order. Only code judges a quote; the LLM is never asked. A pack may list
+`self_reported_source_types` (the decision pack: `agent.*`, `web.*`, `command.*`,
+`user.*`): a claim whose only support comes from them is UNSUPPORTED
+(`self_reported_only`). The auditor does no network fetching and runs no commands.
+**Rejected.** *Fetching cited URLs:* network access from the auditor, unreproducible
+pages, and an SSRF surface. *Trusting pasted command output:* the agent controls it.
+**Consequences.** Auto-approval needs a verbatim quote of a project file or a
+structured claim matched against one; paraphrases alone wait for a person.
+
+## ADR-053: An `action` rule kind matches the tool call itself
+
+**Decision.** `ActionRule` judges `DecisionProposal.action`: tool globs gate it; it
+fails if a command regex matches, a touched path matches a glob, a path normalises
+outside the workspace, or the command or written content matches a secret pattern.
+Findings name the pattern, never the secret. The trace recomputes the findings, so a
+stored result can't be edited into a pass. The risky-action pack sets the claim-support
+and source-reliability confidence weights to 0, since actions carry no claims.
+**Rejected.** *Shell parsing:* still evadable, and much more code. *Sandboxing:* not an
+auditor's job; Phase 12's hook only gates the call.
+**Consequences.** It is a deny-list: an obfuscated command (`$(echo rm) -rf /`), a
+deletion inside a script, or a pattern nobody listed gets through. The eval shows
+three such misses.
+
+## ADR-054: `claim_integrity` rules block claims that code proves false
+
+**Decision.** A `claim_integrity` rule fails when a claim is CONTRADICTED by the
+deterministic layer or UNSUPPORTED as `quote_not_found` (configurable `checks`). Every
+built-in decision pack denies on it. An LLM-only contradiction never triggers it.
+**Rejected.** *Escalating every false claim:* the agent would learn nothing until a
+person looks; a misquote is unambiguous. *Blocking LLM contradictions:* the LLM is never
+the only gate.
+**Consequences.** ADR-032 is revised. A project can soften the rule to escalate in its
+policy file.
+
+## ADR-055: An advisory LLM reviewer, severity-tiered and validated
+
+**Decision.** An optional `independent_review` stage asks an LLM for concerns about the
+audit so far (unconsidered risks or alternatives, requirement mismatches). Each finding
+must cite IDs that exist in the audit (claims, evidence, rules...); invalid findings are
+dropped and recorded. High severity escalates (`review_concern`), medium warns, low is
+recorded only. It can add caution, never approve or clear a blocker. Calls are cached
+and replayed; tests use MockLLM.
+**Rejected.** *The reviewer as a gate that can pass decisions:* an LLM grading an LLM.
+*Free-text output:* uncheckable citations.
+**Consequences.** Off unless the project enables an LLM; then the trace names the
+reviewer's version, provider, model and prompt.
+
+## ADR-056: Corrections are computed from findings; an LLM may only reword them
+
+**Decision.** One correction per blocker and warning (not the informational ones),
+computed from the trace with a template per finding kind; a claim proven false by an
+integrity rule is explained once. Severity follows the verdict: `must_fix` (blocks),
+`should_fix` (escalates), `consider` (warns). IDs derive from (trace, finding, subject),
+so `correction_problems()` checks a set against its trace. Optional LLM rewording keeps a
+rewrite only for a known correction ID with non-empty, bounded text.
+**Rejected.** *LLM-written corrections:* could invent requirements or retarget a fix.
+**Consequences.** Corrections are recomputable; they are not stored in the trace.
+
+## ADR-057: What happens after the verdict is an append-only event
+
+**Decision.** `AuditEvent`s point at a trace: `human_decision` (approve or reject, and
+the channel), `superseded` (a revision replaced it), `visibility` (shared or private, who
+decided, why) and `outcome`. Each is stored and logged in one transaction; `verify_log`
+also checks the lookup columns (trace, position, kind) against the logged JSON. An
+audit's status is a fold over its verdict and events.
+**Rejected.** *A mutable status column:* an edit would leave no trace.
+**Consequences.** A trace stays final (ADR-009); history is replayable from the log.
+
+## ADR-058: The product layer: a per-project service and a collector
+
+**Decision.** A `trustchain/` package (it may import `core` and `plugins`; the core never
+imports it) owns a project's `.trustchain/`: `audit.db`, `audits/`, `policy.yaml`. The
+collector re-reads every cited file itself (inside the project only, at most 1 MB,
+UTF-8 text, never `.trustchain/`), keeps whole-line excerpts around a found quote, the
+closest passage around a missing one, pattern matches or the head of the file
+otherwise; an unreadable file is cited by an evidence ID that resolves to nothing, so it
+escalates. Requirement documents and config files join every case. The project's
+`policy.yaml` disables, overrides or adds rules of the built-in pack, validated against
+the same contracts; the merged packs are versioned by content.
+**Rejected.** *Agent-supplied excerpts:* the agent would choose what the auditor reads.
+*Following symlinks out of the project:* paths are resolved before the check.
+**Consequences.** Replay of a project's audit rebuilds the current policy file's packs;
+an audit made under an older policy reports a version mismatch.
+
+## ADR-059: Every audit gets a readable record; private when unsure
+
+**Decision.** Whatever the verdict, an audit gets `<id>.md` (the full trail: decision,
+verdict, confidence, corrections, claims and evidence, conflicts, policy, review,
+reasoning path, history, integrity) and `<id>.json` (trace, status, corrections, events),
+in `audits/shared/` or `audits/private/`, each with an `INDEX.md`. Records are rendered
+from the database and re-rendered on every event. A record is private when the agent
+flags it, a confidential path or keyword matches, a secret pattern matches any text it
+would contain, or a citation could not be read; only a person shares it again.
+`.trustchain/.gitignore` always excludes the database and `private/`.
+**Rejected.** *Records only for escalations:* every audit must be available.
+*Letting the agent unflag a record:* it could leak what it was told to keep private.
+**Consequences.** TrustChain never commits; sharing is the user's commit.
+
+## ADR-060: One MCP server; a person's answer comes from the person
+
+**Decision.** `trustchain-mcp` (MCP SDK 2.3) exposes `submit_decision`,
+`decision_status`, `get_audit`, `list_audits`, `report_outcome` and `mark_confidential`.
+When an audit is pending and the client supports form elicitation, the server asks the
+user; on the 2026-07-28 protocol this rides an input-required round, so the audit runs
+in a resolver, memoised per call, and is never duplicated. Otherwise the decision stays
+pending for `trustchain approve|reject`, which refuses to run without an interactive
+terminal and asks the user to type the end of the audit ID. The risky-action pack denies
+those commands and writes to `.trustchain/`.
+**Rejected.** *An approve tool over MCP:* the agent would approve itself. *Sampling the
+client's model:* not independent.
+**Consequences.** Known gaps: an agentic client may answer elicitation itself, and an
+agent driving a pseudo-terminal could pass the terminal check; Phase 12's hooks are the
+enforcement point.
+
+## ADR-061: A hand-labelled decision eval, with known limits labelled honestly
+
+**Decision.** `evals/decision_audit/` holds 47 hand-labelled decisions and actions over a
+small project, each with a gold verdict and a reason; cases the auditor is known to get
+wrong carry the right answer (`known_limit`). The harness runs each through the real
+service with no LLM; `REPORT.md` is generated and a test checks it is current and pins
+the headline numbers (accuracy, unsafe auto-approvals, BLOCK precision and recall).
+**Rejected.** *Labelling to the system's output:* would hide the misses.
+**Consequences.** The labels were written alongside the rules, so the eval measures
+conformance to intent on a small set, not accuracy in the wild. It already caught one
+rule bug (a credential pattern that missed `DB_PASSWORD = "..."`).

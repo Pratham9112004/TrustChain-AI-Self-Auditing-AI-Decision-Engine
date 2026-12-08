@@ -42,6 +42,8 @@ def test_every_graph_prefix_has_a_type_and_an_owner():
         IdPrefix.ATTRIBUTION,
         IdPrefix.FEEDBACK,
         IdPrefix.LEARNING_UPDATE,
+        IdPrefix.CORRECTION,
+        IdPrefix.EVENT,
     }
     assert set(NODE_TYPES) == graph_prefixes
     assert set(OWNERS) == graph_prefixes

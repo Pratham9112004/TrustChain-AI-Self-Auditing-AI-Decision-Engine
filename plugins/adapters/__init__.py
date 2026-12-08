@@ -9,7 +9,18 @@ from __future__ import annotations
 
 from plugins.adapters.api_response import ApiResponseAdapter
 from plugins.adapters.db_row import DbRowAdapter
+from plugins.adapters.json_document import JsonDocumentAdapter
 from plugins.adapters.text_document import TextDocumentAdapter
+from plugins.adapters.text_excerpt import TextExcerptAdapter, line_bounds, trimmed
 from plugins.adapters.tool_output import ToolOutputAdapter
 
-__all__ = ["ApiResponseAdapter", "DbRowAdapter", "TextDocumentAdapter", "ToolOutputAdapter"]
+__all__ = [
+    "ApiResponseAdapter",
+    "DbRowAdapter",
+    "JsonDocumentAdapter",
+    "TextDocumentAdapter",
+    "TextExcerptAdapter",
+    "ToolOutputAdapter",
+    "line_bounds",
+    "trimmed",
+]

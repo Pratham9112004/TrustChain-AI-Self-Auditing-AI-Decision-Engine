@@ -101,6 +101,7 @@ class TraceAssembler:
             policy_results=stored.get("policy_results", ()),
             conflicts=stored.get("conflicts", ()),
             missing_info=stored.get("missing_info", ()),
+            review_findings=stored.get("review_findings", ()),
             prediction=None,
             self_consistency=consistency,
             steps=steps,

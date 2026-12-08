@@ -165,6 +165,21 @@ attributions = Table(
     Column("json", Text, nullable=False),
 )
 
+# ------------------------------------------------------------------ audit events
+
+#: What happened to an audit after its verdict (ADR-057): human decisions, revisions,
+#: record visibility, outcomes. Append-only; ``seq`` orders one audit's events.
+audit_events = Table(
+    "audit_events",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("trace_id", String, ForeignKey("traces.trace_id"), nullable=False, index=True),
+    Column("seq", Integer, nullable=False),
+    Column("kind", String, nullable=False),
+    Column("json", Text, nullable=False),
+    UniqueConstraint("trace_id", "seq"),
+)
+
 # ------------------------------------------------------------------ audit artifacts
 
 #: Every input and stage output of an audit run, as canonical JSON with its hash
@@ -216,7 +231,15 @@ llm_cache = Table(
 #: Tables whose rows are never changed or removed once written (ADR-035). The triggers
 #: are defence in depth: ``core.ledger.verify_log`` checks the bytes and does not rely
 #: on them.
-APPEND_ONLY = (audit_log, traces, outcomes, feedback, learning_ledger, attributions)
+APPEND_ONLY = (
+    audit_log,
+    traces,
+    outcomes,
+    feedback,
+    learning_ledger,
+    attributions,
+    audit_events,
+)
 
 for _table in APPEND_ONLY:
     for _op in ("UPDATE", "DELETE"):

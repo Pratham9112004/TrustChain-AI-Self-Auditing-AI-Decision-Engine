@@ -4,14 +4,18 @@ A pack is *data* (``<plugins>/verification_packs/*.yaml``). The core stays domai
 it knows how to compare a number within a tolerance, not what a quoted total is. A pack
 declares, for one or more task kinds:
 
-- **fields**: the type of each field path (number, date, entity, boolean, string, text),
+- **fields**: the type of each field path (number, date, entity, boolean, string, text,
+  quote),
   its unit, tolerance, entity aliases, boolean vocabulary, and whether it is *material*
   (an agent that leaves it out of its claims has omitted something that matters);
 - **sources**: a *field map* per source type -- which JSON pointer or which text pattern
   holds which field. This is how the auditor reads its own observations, independently of
   what the agent says the evidence means;
 - **derivations**: named, declarative recomputations (product, quotient, sum, difference)
-  that let the auditor check a derived claim such as a converted amount.
+  that let the auditor check a derived claim such as a converted amount;
+- **self_reported_source_types**: source types whose content only the agent vouches for
+  (glob patterns such as ``agent.*``). They are kept as evidence, but they can never make
+  a claim SUPPORTED on their own (ADR-052).
 
 Every key is checked (unknown keys, unknown operators, fields used but never declared,
 options that don't fit the field type are errors), and the pack is versioned by content
@@ -21,8 +25,9 @@ hash, so a trace names exactly the pack it was verified with.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from enum import StrEnum
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -46,6 +51,7 @@ class FieldType(StrEnum):
     BOOLEAN = "boolean"
     STRING = "string"  # a short code or category; normalised equality
     TEXT = "text"  # free text; only the LLM layer can judge it
+    QUOTE = "quote"  # text the cited evidence must contain verbatim; only code checks it
 
 
 class Tolerance(Contract):
@@ -111,6 +117,8 @@ class FieldSpec(Contract):
             raise ValueError(f"date_format only applies to dates, not {t}")
         if self.unit is not None and t is not FieldType.NUMBER:
             raise ValueError(f"a unit only applies to numbers, not {t}")
+        if t is FieldType.QUOTE and self.material is not None:
+            raise ValueError("a quote field cannot be material: it is never observed")
         if isinstance(self.material, MaterialWhen):
             cond = self.material.when
             if cond.op in ORDERING_OPS and t is not FieldType.NUMBER:
@@ -252,12 +260,27 @@ class VerificationPack(Contract):
     fields: dict[FieldPath, FieldSpec] = Field(default_factory=dict)
     sources: dict[Slug, SourceMap] = Field(default_factory=dict)
     derivations: dict[Slug, Derivation] = Field(default_factory=dict)
+    self_reported_source_types: tuple[
+        Annotated[str, Field(pattern=r"^[a-z*][a-z0-9_.:*-]{0,63}$")], ...
+    ] = Field(
+        default=(),
+        description=(
+            "Glob patterns of source types only the agent vouches for (e.g. 'agent.*'). "
+            "Evidence from them alone never makes a claim SUPPORTED."
+        ),
+    )
 
     @model_validator(mode="after")
     def _references_declared(self) -> VerificationPack:
         errors: list[str] = []
         declared = set(self.fields)
+        quotes = {f for f, spec in self.fields.items() if spec.type is FieldType.QUOTE}
         for stype, smap in self.sources.items():
+            errors += [
+                f"sources.{stype}: quote field {r.field} cannot be read through a field map"
+                for r in (*smap.text, *smap.json_.values())
+                if r.field in quotes
+            ]
             errors += [
                 f"sources.{stype}.text: field {r.field} is not declared"
                 for r in smap.text
@@ -316,6 +339,15 @@ class VerificationPack(Contract):
 
     def field(self, path: str) -> FieldSpec | None:
         return self.fields.get(path)
+
+    def is_self_reported(self, source_type: str) -> bool:
+        """Whether only the agent vouches for sources of this type."""
+        return any(fnmatchcase(source_type, p) for p in self.self_reported_source_types)
+
+    def all_self_reported(self, source_types: Iterable[str]) -> bool:
+        """True if there is at least one type and every one is self-reported."""
+        types = list(source_types)
+        return bool(types) and all(self.is_self_reported(t) for t in types)
 
     def source_map(self, source_type: str) -> SourceMap | None:
         return self.sources.get(source_type)

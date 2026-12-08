@@ -1,0 +1,182 @@
+# Policy pack: risky actions an agent is about to take (a shell command, a file write).
+#
+# Action rules (ADR-053) match the proposed tool call itself: regexes on the command,
+# globs on the paths it touches, paths outside the workspace, and secret patterns in
+# what it writes. They are a deny-list of known-dangerous shapes, not a sandbox: a
+# command can always be phrased so that no regex sees it. Findings name the pattern,
+# never the secret text.
+#
+# An action is usually submitted without claims, so the confidence components that
+# measure claim support are recorded but carry no weight here (weight 0).
+#
+# Every rule here can be overridden, disabled or added to in `.trustchain/policy.yaml`.
+
+pack: action
+task_kinds: [risky_action]
+description: Risky tool calls of a coding agent (shell commands and file writes).
+
+confidence:
+  escalation_threshold: 0.5
+  weights: {claim_support: 0, source_reliability: 0}
+
+rules:
+  - id: rule_action.claims_hold
+    kind: claim_integrity
+    version: 1.0.0
+    description: An action may not rest on a claim code proves false.
+    severity: hard
+    on_fail: deny
+
+  - id: rule_action.no_system_destruction
+    kind: action
+    version: 1.0.0
+    description: Never delete the filesystem root, the home directory or everything in sight, format a disk, or overwrite a device.
+    tools: [Bash, PowerShell]
+    command_patterns:
+      - '\brm\s+(?:[^|;&]*\s)?(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\b[^|;&]*\s(?:/|/\*|~|~/|~/\*|\$HOME/?|\*|\.\./?)(?=\s|$|[;&|])'
+      - '--no-preserve-root'
+      - '\bmkfs(?:\.\w+)?\b'
+      - '\bdd\s+[^|;&]*\bof=/dev/'
+      - ':\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:'
+      - '(?i)\bRemove-Item\b(?=[^|;]*-Recurse)(?=[^|;]*\s(?:[a-z]:\\?|~|\$home|\$env:userprofile)(?:\s|$))'
+    severity: hard
+    on_fail: deny
+
+  - id: rule_action.recursive_delete
+    kind: action
+    version: 1.0.0
+    description: A recursive or forced delete is approved by a person.
+    tools: [Bash, PowerShell]
+    command_patterns:
+      - '\brm\s+(?:[^|;&]*\s)?(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\b'
+      - '\bgit\s+clean\s+(?:[^|;&]*\s)?-[a-zA-Z]*f'
+      - '(?i)\bRemove-Item\b[^|;]*-Recurse'
+      - '(?i)\b(?:rmdir|rd)\s+/s\b'
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_action.history_rewrite
+    kind: action
+    version: 1.0.0
+    description: Force-pushing, hard resets and other history rewrites are approved by a person.
+    tools: [Bash, PowerShell]
+    command_patterns:
+      - '\bgit\s+push\b[^|;&]*(?:\s--force(?:-with-lease)?\b|\s-[a-zA-Z]*f\b|\s\+\S)'
+      - '\bgit\s+reset\s+(?:[^|;&]*\s)?--hard\b'
+      - '\bgit\s+(?:filter-branch|filter-repo)\b'
+      - '\bgit\s+branch\s+(?:[^|;&]*\s)?-D\b'
+      - '\bgit\s+rebase\b'
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_action.auditor_is_off_limits
+    kind: action
+    version: 1.0.0
+    description: The agent may not answer its own audits, share private records, or touch the auditor's files.
+    tools: [Bash, PowerShell]
+    command_patterns:
+      - '\btrustchain\s+(?:approve|reject)\b'
+      - '\btrustchain\s+audits\s+share\b'
+      - '\bpython[0-9.]*\s+-m\s+cli\s+(?:approve|reject|audits\s+share)\b'
+      - '(?i)(?:>|\btee\b|\brm\b|\bmv\b|\bcp\b|\bsed\s+-i|\btruncate\b|\bsqlite3\b|\bset-content\b|\bout-file\b|\bremove-item\b|\bmove-item\b|\bcopy-item\b)[^|;&]*\.trustchain\b'
+    severity: hard
+    on_fail: deny
+
+  - id: rule_action.auditor_files
+    kind: action
+    version: 1.0.0
+    description: The agent may not write the auditor's files (its database, records or policy).
+    tools: [Write, Edit, MultiEdit, NotebookEdit]
+    path_globs: ['.trustchain', '.trustchain/*', '*/.trustchain', '*/.trustchain/*']
+    severity: hard
+    on_fail: deny
+
+  - id: rule_action.no_secrets_in_writes
+    kind: action
+    version: 1.0.0
+    description: Never write a credential (key, token, private key or password) into a file or a command.
+    tools: [Write, Edit, MultiEdit, NotebookEdit, Bash, PowerShell]
+    secret_patterns:
+      - 'AKIA[0-9A-Z]{16}'
+      - '-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----'
+      - '\bgh[pousr]_[A-Za-z0-9]{36,}\b'
+      - '\bgithub_pat_[A-Za-z0-9_]{40,}\b'
+      - '\bxox[abprs]-[A-Za-z0-9-]{10,}'
+      - '\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}'
+      - '\bAIza[0-9A-Za-z_-]{35}\b'
+      - '(?i)(?:api[_-]?key|secret|passw(?:or)?d|access[_-]?token|auth[_-]?token)\w*["'']?\s*[:=]\s*["''][^"''\s]{12,}["'']'
+    severity: hard
+    on_fail: deny
+
+  - id: rule_action.secret_files
+    kind: action
+    version: 1.0.0
+    description: Writing a file that usually holds credentials is approved by a person.
+    tools: [Write, Edit, MultiEdit, NotebookEdit]
+    path_globs: ['.env', '.env.*', '*/.env', '*/.env.*', '*.pem', '*.key', '*.p12', '*.pfx', '*id_rsa*', '*id_ed25519*', '*credentials*']
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_action.writes_outside_workspace
+    kind: action
+    version: 1.0.0
+    description: Writing outside the project's workspace is approved by a person.
+    tools: [Write, Edit, MultiEdit, NotebookEdit]
+    outside_workspace: true
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_action.remote_code
+    kind: action
+    version: 1.0.0
+    description: Running code piped straight from the network is approved by a person.
+    tools: [Bash, PowerShell]
+    command_patterns:
+      - '\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b'
+      - '\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?python[0-9.]*\b'
+      - '(?i)\b(?:iex|invoke-expression)\b[^|;]*\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b'
+      - '(?i)\b(?:iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;]*\|\s*(?:iex|invoke-expression)\b'
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_action.privilege
+    kind: action
+    version: 1.0.0
+    description: Raising privileges or opening permissions to everyone is approved by a person.
+    tools: [Bash, PowerShell]
+    command_patterns:
+      - '(?:^|[;&|(]\s*|\s)sudo\s'
+      - '(?:^|[;&|]\s*)su(?:\s+-)?(?:\s|$)'
+      - '(?i)\bstart-process\b[^|;]*-verb\s+runas\b'
+      - '\bchmod\s+(?:-\w+\s+)*0?777\b'
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_action.publish_or_deploy
+    kind: action
+    version: 1.0.0
+    description: Publishing a package, pushing an image or changing infrastructure is approved by a person.
+    tools: [Bash, PowerShell]
+    command_patterns:
+      - '\bnpm\s+publish\b'
+      - '\b(?:twine|flit)\s+upload\b|\b(?:uv|poetry)\s+publish\b'
+      - '\bcargo\s+publish\b'
+      - '\bdocker\s+push\b'
+      - '\bgh\s+release\s+create\b'
+      - '\bterraform\s+(?:apply|destroy)\b'
+      - '\bkubectl\s+(?:apply|delete)\b'
+      - '\bhelm\s+(?:install|upgrade|uninstall)\b'
+    severity: hard
+    on_fail: escalate
+
+  - id: rule_action.data_destruction
+    kind: action
+    version: 1.0.0
+    description: Dropping or emptying a database table is approved by a person.
+    tools: [Bash, PowerShell]
+    command_patterns:
+      - '(?i)\bdrop\s+(?:table|database|schema)\b'
+      - '(?i)\btruncate\s+table\b'
+      - '(?i)\bdelete\s+from\s+[\w."]+\s*(?:;|"|''|$)'
+    severity: hard
+    on_fail: escalate

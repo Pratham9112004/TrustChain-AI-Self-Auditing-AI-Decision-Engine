@@ -35,6 +35,7 @@ from core.contracts.findings import (
 from core.contracts.ids import GraphNodeId, IdPrefix, ProposalId, VerdictId, kind_of
 from core.contracts.policy import PolicyResult, PolicyStatus, RuleEffect
 from core.contracts.rationale import Rationale
+from core.contracts.review import ReviewFinding, ReviewSeverity
 
 
 class VerdictCode(StrEnum):
@@ -65,6 +66,7 @@ class BlockerCode(StrEnum):
     CLAIM_CONTRADICTED = "claim_contradicted"  # subject: verification with CONTRADICTED
     MATERIAL_OMISSION = "material_omission"  # subject: omission (a material fact left out)
     UNRESOLVED_REFERENCE = "unresolved_reference"  # subject: the ID the agent cited
+    REVIEW_CONCERN = "review_concern"  # subject: a high-severity review finding (ADR-055)
     LOW_CONFIDENCE = "low_confidence"  # subject: none
 
 
@@ -85,6 +87,7 @@ class WarningCode(StrEnum):
     LLM_ONLY_SUPPORT = "llm_only_support"  # subject: SUPPORTED verification from the LLM layer
     DEGRADING_MISSING_INFO = "degrading_missing_info"  # subject: missing info (degrading)
     CONFLICT_RESOLVED = "conflict_resolved"  # subject: resolved conflict no agent claim lost
+    REVIEW_CONCERN = "review_concern"  # subject: a medium-severity review finding (ADR-055)
 
 
 class Blocker(Contract):
@@ -148,6 +151,7 @@ def finding_blockers(
     verifications: Iterable[ClaimVerification],
     omissions: Iterable[Omission],
     unresolved_refs: Iterable[str],
+    review_findings: Iterable[ReviewFinding] = (),
 ) -> tuple[Blocker, ...]:
     """Blockers that come from the audit's findings: every kind except LOW_CONFIDENCE."""
     conflicts = tuple(conflicts)
@@ -183,6 +187,11 @@ def finding_blockers(
     ]
     out += [Blocker(code=BlockerCode.MATERIAL_OMISSION, subject=o.id) for o in omissions]
     out += [Blocker(code=BlockerCode.UNRESOLVED_REFERENCE, subject=ref) for ref in unresolved_refs]
+    out += [
+        Blocker(code=BlockerCode.REVIEW_CONCERN, subject=r.id)
+        for r in review_findings
+        if r.severity is ReviewSeverity.HIGH
+    ]
     return tuple(out)
 
 
@@ -200,6 +209,7 @@ def compute_blockers(
     omissions: Iterable[Omission],
     unresolved_refs: Iterable[str],
     confidence: ConfidenceBreakdown,
+    review_findings: Iterable[ReviewFinding] = (),
 ) -> tuple[Blocker, ...]:
     """Reasons the proposed action cannot simply run, derived from the findings alone.
 
@@ -214,6 +224,7 @@ def compute_blockers(
         verifications=verifications,
         omissions=omissions,
         unresolved_refs=unresolved_refs,
+        review_findings=review_findings,
     )
     if confidence.below_threshold:
         out += (Blocker(code=BlockerCode.LOW_CONFIDENCE, subject=None),)
@@ -227,6 +238,7 @@ def compute_warnings(
     conflicts: Iterable[Conflict],
     missing_info: Iterable[MissingInfo],
     verifications: Iterable[ClaimVerification],
+    review_findings: Iterable[ReviewFinding] = (),
 ) -> tuple[VerdictWarning, ...]:
     """Findings that don't block but must be shown with an allowed action.
 
@@ -256,6 +268,11 @@ def compute_warnings(
         VerdictWarning(code=WarningCode.CONFLICT_RESOLVED, subject=c.id)
         for c in conflicts
         if c.resolved and not _outweighs_agent(c)
+    ]
+    out += [
+        VerdictWarning(code=WarningCode.REVIEW_CONCERN, subject=r.id)
+        for r in review_findings
+        if r.severity is ReviewSeverity.MEDIUM
     ]
     return tuple(out)
 

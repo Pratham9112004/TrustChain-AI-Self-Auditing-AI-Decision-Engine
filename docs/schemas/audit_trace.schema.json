@@ -2,6 +2,91 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://trustchain.local/schemas/AuditTrace.json",
   "$defs": {
+    "ActionRule": {
+      "additionalProperties": false,
+      "description": "A risky action: fails if the proposed action's tool is covered by ``tools`` (glob\npatterns, case-insensitive; empty = every tool) and any matcher finds something:\n\n- ``command_patterns``: regular expressions searched in the shell command;\n- ``path_globs``: glob patterns matched against each path the action touches, as\n  given, relative to the workspace, and absolute;\n- ``outside_workspace``: a path that normalises outside the workspace, or can't be\n  placed at all (``~``, ``$HOME``, a relative path with no working directory);\n- ``secret_patterns``: regular expressions searched in the command and the content\n  written (findings never quote the match).\n\nA proposal without an action passes. The findings are recomputed by the trace.",
+      "properties": {
+        "id": {
+          "pattern": "^rule_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Version",
+          "type": "string"
+        },
+        "description": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/RuleSeverity"
+        },
+        "on_fail": {
+          "$ref": "#/$defs/RuleEffect"
+        },
+        "on_missing": {
+          "$ref": "#/$defs/RuleEffect",
+          "default": "escalate",
+          "description": "Effect when the rule cannot be evaluated (status NOT_EVALUABLE)."
+        },
+        "kind": {
+          "const": "action",
+          "default": "action",
+          "title": "Kind",
+          "type": "string"
+        },
+        "tools": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Tools",
+          "type": "array"
+        },
+        "command_patterns": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Command Patterns",
+          "type": "array"
+        },
+        "path_globs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Path Globs",
+          "type": "array"
+        },
+        "outside_workspace": {
+          "default": false,
+          "title": "Outside Workspace",
+          "type": "boolean"
+        },
+        "secret_patterns": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Secret Patterns",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "description",
+        "severity",
+        "on_fail"
+      ],
+      "title": "ActionRule",
+      "type": "object"
+    },
     "AuditStep": {
       "additionalProperties": false,
       "description": "One step of the audit's reasoning path. Steps form a DAG via earlier-step refs.",
@@ -28,7 +113,7 @@
         "inputs": {
           "default": [],
           "items": {
-            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
           },
           "title": "Inputs",
@@ -37,7 +122,7 @@
         "outputs": {
           "default": [],
           "items": {
-            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
           },
           "title": "Outputs",
@@ -64,7 +149,7 @@
         },
         "cited_ids": {
           "items": {
-            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
           },
           "minItems": 1,
@@ -114,7 +199,7 @@
         "subject": {
           "anyOf": [
             {
-              "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+              "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
               "type": "string"
             },
             {
@@ -143,6 +228,7 @@
         "claim_contradicted",
         "material_omission",
         "unresolved_reference",
+        "review_concern",
         "low_confidence"
       ],
       "title": "BlockerCode",
@@ -287,6 +373,66 @@
         "value"
       ],
       "title": "Claim",
+      "type": "object"
+    },
+    "ClaimIntegrityRule": {
+      "additionalProperties": false,
+      "description": "No agent claim may be proven false by code (ADR-054). Fails on every verification\nthat matches one of ``checks``; an LLM's contradiction never counts, so the LLM is\nnever the only reason a decision is blocked.",
+      "properties": {
+        "id": {
+          "pattern": "^rule_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^\\S{1,64}$",
+          "title": "Version",
+          "type": "string"
+        },
+        "description": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/RuleSeverity"
+        },
+        "on_fail": {
+          "$ref": "#/$defs/RuleEffect"
+        },
+        "on_missing": {
+          "$ref": "#/$defs/RuleEffect",
+          "default": "escalate",
+          "description": "Effect when the rule cannot be evaluated (status NOT_EVALUABLE)."
+        },
+        "kind": {
+          "const": "claim_integrity",
+          "default": "claim_integrity",
+          "title": "Kind",
+          "type": "string"
+        },
+        "checks": {
+          "default": [
+            "contradicted",
+            "quote_not_found"
+          ],
+          "items": {
+            "$ref": "#/$defs/IntegrityCheck"
+          },
+          "minItems": 1,
+          "title": "Checks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "description",
+        "severity",
+        "on_fail"
+      ],
+      "title": "ClaimIntegrityRule",
       "type": "object"
     },
     "ClaimVerification": {
@@ -472,6 +618,20 @@
           "description": "Model id + prompt version, if used.",
           "title": "Llm"
         },
+        "reviewer": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,256}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The independent reviewer: name@version+provider:model@prompt, if one ran.",
+          "title": "Reviewer"
+        },
         "summarizer": {
           "anyOf": [
             {
@@ -613,7 +773,7 @@
           "default": [],
           "description": "Graph nodes that drove this component.",
           "items": {
-            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
           },
           "title": "Refs",
@@ -922,6 +1082,18 @@
           "title": "Tool Calls",
           "type": "array"
         },
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProposedAction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The concrete action the decision would carry out (a command, a file write), if any; judged by action rules. Left out of the stored JSON when absent."
+        },
         "rationale": {
           "$ref": "#/$defs/Rationale"
         },
@@ -1177,6 +1349,15 @@
       "title": "HumanApprovalRule",
       "type": "object"
     },
+    "IntegrityCheck": {
+      "description": "Ways code alone can prove an agent claim false.",
+      "enum": [
+        "contradicted",
+        "quote_not_found"
+      ],
+      "title": "IntegrityCheck",
+      "type": "string"
+    },
     "JsonPointerSpan": {
       "additionalProperties": false,
       "description": "One value of a JSON source. The excerpt is the canonical JSON of that value.",
@@ -1257,7 +1438,7 @@
           "default": [],
           "description": "Current blockers' subjects this item would clear if supplied.",
           "items": {
-            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
           },
           "title": "Would Clear",
@@ -1405,9 +1586,9 @@
         },
         "subject_ids": {
           "default": [],
-          "description": "Other nodes the rule judged: the proposal, tool calls, sources.",
+          "description": "Other nodes the rule judged: the proposal, tool calls, sources, or the verifications a claim-integrity rule found.",
           "items": {
-            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
           },
           "title": "Subject Ids",
@@ -1534,6 +1715,93 @@
       "title": "Prediction",
       "type": "object"
     },
+    "ProposedAction": {
+      "additionalProperties": false,
+      "description": "What the agent wants to run or write. Recorded in the proposal and hashed with it.",
+      "properties": {
+        "tool": {
+          "description": "The tool that would run it, e.g. 'Bash', 'Write'.",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$",
+          "title": "Tool",
+          "type": "string"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "maxLength": 100000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The shell command, for a command-running tool.",
+          "title": "Command"
+        },
+        "paths": {
+          "default": [],
+          "description": "Files or directories the action reads, writes or deletes.",
+          "items": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Paths",
+          "type": "array"
+        },
+        "content": {
+          "anyOf": [
+            {
+              "maxLength": 100000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Text the action would write, for a file-writing tool.",
+          "title": "Content"
+        },
+        "cwd": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Absolute directory the action runs in; relative paths start here.",
+          "title": "Cwd"
+        },
+        "workspace": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Absolute project root, set by the integration (not the agent). Paths that normalise outside it are 'outside the workspace'.",
+          "title": "Workspace"
+        }
+      },
+      "required": [
+        "tool"
+      ],
+      "title": "ProposedAction",
+      "type": "object"
+    },
     "Provenance": {
       "additionalProperties": false,
       "properties": {
@@ -1620,7 +1888,7 @@
         "cited_ids": {
           "default": [],
           "items": {
-            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
           },
           "title": "Cited Ids",
@@ -1714,6 +1982,68 @@
       ],
       "title": "RequiredEvidenceRule",
       "type": "object"
+    },
+    "ReviewCategory": {
+      "enum": [
+        "unconsidered_risk",
+        "missing_alternative",
+        "requirement_mismatch",
+        "unsupported_reasoning",
+        "other"
+      ],
+      "title": "ReviewCategory",
+      "type": "string"
+    },
+    "ReviewFinding": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^rv_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/ReviewSeverity"
+        },
+        "category": {
+          "$ref": "#/$defs/ReviewCategory"
+        },
+        "text": {
+          "description": "The concern, in a sentence or two.",
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "cited_ids": {
+          "description": "Nodes of the trace the concern rests on; all must exist.",
+          "items": {
+            "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Cited Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "severity",
+        "category",
+        "text",
+        "cited_ids"
+      ],
+      "title": "ReviewFinding",
+      "type": "object"
+    },
+    "ReviewSeverity": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "title": "ReviewSeverity",
+      "type": "string"
     },
     "RuleEffect": {
       "enum": [
@@ -1948,6 +2278,7 @@
         "detect_conflicts",
         "evaluate_policy",
         "check_completeness",
+        "review",
         "predict",
         "assess_confidence",
         "decide"
@@ -2218,7 +2549,9 @@
         "derivation_not_recomputable",
         "llm_abstained",
         "llm_citation_invalid",
-        "llm_malformed_response"
+        "llm_malformed_response",
+        "quote_not_found",
+        "self_reported_only"
       ],
       "title": "UnsupportedReason",
       "type": "string"
@@ -2297,7 +2630,7 @@
           "$ref": "#/$defs/WarningCode"
         },
         "subject": {
-          "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+          "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
           "title": "Subject",
           "type": "string"
         }
@@ -2334,7 +2667,8 @@
         "claim_unsupported",
         "llm_only_support",
         "degrading_missing_info",
-        "conflict_resolved"
+        "conflict_resolved",
+        "review_concern"
       ],
       "title": "WarningCode",
       "type": "string"
@@ -2379,7 +2713,7 @@
       "default": [],
       "description": "IDs the agent referenced that the auditor could not resolve in this case.",
       "items": {
-        "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
+        "pattern": "^(?:src|ev|prop|clm|tc|rule|obs|cv|om|pr|cf|mi|rv|pred|step|vd)_[a-z0-9][a-z0-9_.-]{0,63}$",
         "type": "string"
       },
       "title": "Unresolved Refs",
@@ -2433,6 +2767,8 @@
       "items": {
         "discriminator": {
           "mapping": {
+            "action": "#/$defs/ActionRule",
+            "claim_integrity": "#/$defs/ClaimIntegrityRule",
             "forbidden": "#/$defs/ForbiddenRule",
             "human_approval": "#/$defs/HumanApprovalRule",
             "required_evidence": "#/$defs/RequiredEvidenceRule",
@@ -2456,6 +2792,12 @@
           },
           {
             "$ref": "#/$defs/SourceRequirementRule"
+          },
+          {
+            "$ref": "#/$defs/ActionRule"
+          },
+          {
+            "$ref": "#/$defs/ClaimIntegrityRule"
           }
         ]
       },
@@ -2484,6 +2826,15 @@
         "$ref": "#/$defs/MissingInfo"
       },
       "title": "Missing Info",
+      "type": "array"
+    },
+    "review_findings": {
+      "default": [],
+      "description": "Advisory concerns of the independent reviewer (ADR-055).",
+      "items": {
+        "$ref": "#/$defs/ReviewFinding"
+      },
+      "title": "Review Findings",
       "type": "array"
     },
     "prediction": {

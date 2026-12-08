@@ -30,6 +30,7 @@ BLOCKER_TEXT: dict[BlockerCode, str] = {
     BlockerCode.BLOCKING_MISSING_INFO: "Information the policy requires is missing",
     BlockerCode.CLAIM_CONTRADICTED: "The cited evidence contradicts an agent claim",
     BlockerCode.MATERIAL_OMISSION: "The agent left out a material fact found in the case file",
+    BlockerCode.REVIEW_CONCERN: "The independent reviewer raised a serious concern",
 }
 
 WARNING_TEXT: dict[WarningCode, str] = {
@@ -43,6 +44,7 @@ WARNING_TEXT: dict[WarningCode, str] = {
     WarningCode.LLM_ONLY_SUPPORT: "Some claims are supported only by the LLM check",
     WarningCode.DEGRADING_MISSING_INFO: "Some useful information is missing",
     WarningCode.CONFLICT_RESOLVED: "Sources disagreed, and source reliability settled it",
+    WarningCode.REVIEW_CONCERN: "The independent reviewer raised a concern",
 }
 
 #: Warning groups (and unresolved references, which are not nodes) longer than this are

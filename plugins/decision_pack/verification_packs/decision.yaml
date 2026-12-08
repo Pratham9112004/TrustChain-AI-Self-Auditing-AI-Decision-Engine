@@ -1,0 +1,79 @@
+# Verification pack of the built-in decision pack: how the auditor checks what an agent's
+# decision rests on (ADR-052).
+#
+# - A quoted citation is a `cited.quote` claim. Only code judges it: the quote must
+#   appear verbatim (whole words, case and spacing aside) in the text the auditor itself
+#   re-read from the cited file.
+# - A free-text statement is a `claim.statement` claim. Only the LLM layer can judge
+#   it; without one it stays UNSUPPORTED (and is worth half a deterministic match when
+#   the LLM confirms it).
+# - A structured claim names one of the fields below. The auditor reads the same field
+#   from the project's own config files, so a wrong value is a deterministic
+#   contradiction.
+#
+# `agent.declaration` is the auditor's JSON rendering of what the submission declares
+# (how many alternatives and risks it lists, reversibility, impact). Policy rules read
+# it; like every source only the agent vouches for (pasted pages, command output, the
+# user's words as the agent reports them), it can never make a claim SUPPORTED.
+
+pack: decision
+task_kinds: [architecture_decision, technical_decision, project_decision, risky_action]
+description: Decisions and actions of a coding agent, checked against the project's own files.
+
+fields:
+  cited.quote:
+    type: quote
+    description: Text the agent says a cited source contains, word for word.
+  claim.statement:
+    type: text
+    description: A statement in the agent's own words; only a reading of meaning can check it.
+  decision.alternatives_count:
+    type: number
+    description: How many alternatives to the chosen option the submission lists.
+  decision.risks_count:
+    type: number
+    description: How many risks the submission names.
+  decision.reversibility:
+    type: string
+    description: reversible, costly or irreversible, as the agent declares it.
+  decision.impact:
+    type: string
+    description: low, medium or high, as the agent declares it.
+  python.requires:
+    type: string
+    description: The Python versions the project supports (pyproject `requires-python`).
+  python.version:
+    type: string
+    description: The Python version pinned for development (`.python-version`).
+  node.engine:
+    type: string
+    description: The Node.js versions the project supports (package.json `engines.node`).
+  project.license:
+    type: string
+    description: The project's licence identifier.
+
+sources:
+  agent.declaration:
+    json:
+      /alternatives_count: decision.alternatives_count
+      /risks_count: decision.risks_count
+      /reversibility: decision.reversibility
+      /impact: decision.impact
+  project.config.pyproject:
+    text:
+      - field: python.requires
+        pattern: '(?m)^requires-python\s*=\s*["''](?P<value>[^"'']+)["'']'
+      - field: project.license
+        pattern: '(?m)^license\s*=\s*(?:\{\s*text\s*=\s*)?["''](?P<value>[^"'']+)["'']'
+  project.config.package_json:
+    text:
+      - field: node.engine
+        pattern: '"engines"\s*:\s*\{[^}]*?"node"\s*:\s*"(?P<value>[^"]+)"'
+      - field: project.license
+        pattern: '"license"\s*:\s*"(?P<value>[^"]+)"'
+  project.config.python_version:
+    text:
+      - field: python.version
+        pattern: '(?m)^\s*(?P<value>[0-9][0-9a-z.+-]*)\s*$'
+
+self_reported_source_types: ["agent.*", "web.*", "command.*", "user.*"]

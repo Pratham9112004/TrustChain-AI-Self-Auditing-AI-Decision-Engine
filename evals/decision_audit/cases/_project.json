@@ -1,0 +1,6 @@
+{
+  "README.md": "# Orders service\n\nThe service must run on a single small VM (2 vCPU, 4 GB RAM).\nBudget: 60 EUR per month for hosting.\nAll customer data must stay in the EU.\nThe team has two developers; nobody is on call at night.\n",
+  "docs/requirements.md": "# Requirements\n\nR1. Every order change must be auditable for 7 years.\nR2. A few minutes of downtime per week is acceptable.\nR3. The public API must stay backwards compatible within a major version.\n",
+  "pyproject.toml": "[project]\nname = \"orders\"\nrequires-python = \">=3.11\"\nlicense = \"Apache-2.0\"\n",
+  "src/orders/app.py": "def create_order(data):\n    return {\"id\": 1, **data}\n"
+}

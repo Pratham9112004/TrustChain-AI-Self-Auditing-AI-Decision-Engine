@@ -1,0 +1,47 @@
+# Source reliability priors of the built-in decision pack. HAND-SET ASSUMPTIONS, not
+# learned values: they weigh conflicting evidence until outcomes update them.
+#
+# Project files are what the auditor re-reads itself, so they rank highest. Sources only
+# the agent vouches for (its declaration, pasted pages, command output, reported user
+# statements) never support a claim on their own (ADR-052); their priors only matter
+# when they disagree with a file.
+
+default: {alpha: 1, beta: 1}
+
+priors:
+  project.requirements:
+    alpha: 9
+    beta: 1
+    note: Requirement documents the project names in its policy; written by its people.
+  project.config.pyproject:
+    alpha: 9
+    beta: 1
+    note: The project's Python packaging config; what the tools actually read.
+  project.config.package_json:
+    alpha: 9
+    beta: 1
+    note: The project's Node.js package manifest; what the tools actually read.
+  project.config.python_version:
+    alpha: 8
+    beta: 2
+    note: The pinned development Python version; sometimes out of date.
+  project.file:
+    alpha: 7
+    beta: 3
+    note: Any other file in the project; may be stale, a draft or generated.
+  user.statement:
+    alpha: 6
+    beta: 4
+    note: What the user said, as the agent reports it.
+  command.output:
+    alpha: 6
+    beta: 4
+    note: Output of a command, as the agent reports it.
+  web.page:
+    alpha: 3
+    beta: 3
+    note: A web page or API response, as the agent reports it.
+  agent.declaration:
+    alpha: 1
+    beta: 1
+    note: What the agent declares about its own decision.

@@ -50,6 +50,7 @@ NODE_TYPES: dict[IdPrefix, NodeType] = {
     IdPrefix.OMISSION: NodeType.FINDING,
     IdPrefix.CONFLICT: NodeType.FINDING,
     IdPrefix.MISSING_INFO: NodeType.FINDING,
+    IdPrefix.REVIEW_FINDING: NodeType.FINDING,
     IdPrefix.PREDICTION: NodeType.FINDING,
     IdPrefix.STEP: NodeType.STEP,
 }
@@ -82,6 +83,7 @@ OWNERS: dict[IdPrefix, Owner] = {
             IdPrefix.POLICY_RESULT,
             IdPrefix.CONFLICT,
             IdPrefix.MISSING_INFO,
+            IdPrefix.REVIEW_FINDING,
             IdPrefix.PREDICTION,
             IdPrefix.STEP,
             IdPrefix.VERDICT,

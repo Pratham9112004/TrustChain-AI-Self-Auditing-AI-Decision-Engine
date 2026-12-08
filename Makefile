@@ -1,4 +1,4 @@
-.PHONY: install lint format test coverage schema eval check precommit
+.PHONY: install lint format test coverage schema eval eval-decisions check precommit
 
 install:  ## Create .venv and install runtime + dev dependencies
 	uv sync
@@ -22,6 +22,9 @@ schema:   ## Regenerate JSON Schemas in docs/schemas/
 
 eval:     ## Claim-verification eval on the test kit's labelled cases (report in eval-report.md)
 	uv run python -m evals.claim_verification --cases tests/kit/eval_cases --packs tests/kit/plugins/verification_packs --report eval-report.md
+
+eval-decisions:  ## Decision eval over the built-in decision pack (report in evals/decision_audit/REPORT.md)
+	uv run python -m evals.decision_audit --report evals/decision_audit/REPORT.md
 
 check: lint coverage  ## What CI runs (tests include a schema drift check)
 

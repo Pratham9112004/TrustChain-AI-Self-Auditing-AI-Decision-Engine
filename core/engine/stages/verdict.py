@@ -81,6 +81,7 @@ class VerdictEngine:
             "conflicts": ctx.conflicts,
             "missing_info": ctx.missing_info,
             "verifications": ctx.verifications,
+            "review_findings": ctx.review_findings,
         }
         blockers = compute_blockers(
             **findings,
@@ -107,6 +108,7 @@ class VerdictEngine:
             *ctx.conflicts,
             *ctx.policy_results,
             *ctx.missing_info,
+            *ctx.review_findings,
         )
         blocking = sum(b.level is BlockerLevel.BLOCK for b in blockers)
         return StageOutput(
